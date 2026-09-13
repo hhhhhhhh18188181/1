@@ -22,12 +22,9 @@ DEAD_PHRASES_OTOMOTO = [
     "ogloszenie-zakonczone",
 ]
 
-DEAD_PHRASES_PEWNEAUTO = [
-    "Nie znaleziono",
-    "Oferta niedostępna",
-    "Przepraszamy, ale ta oferta",
-    "404",
-]
+# Uwaga: dla pewneauto.pl nie używamy już dopasowywania fraz (patrz check_one) -
+# serwer poprawnie zwraca HTTP 404/410 dla nieistniejących ofert, a luźne frazy
+# (zwłaszcza "404") dawały fałszywe trafienia na aktywnych ofertach.
 
 HEADERS = {
     "User-Agent": (
@@ -98,9 +95,23 @@ def check_one(label: str, url: str) -> dict:
             return result
 
         text = resp.text
-        phrases = DEAD_PHRASES_PEWNEAUTO if "pewneauto.pl" in url else DEAD_PHRASES_OTOMOTO
 
-        for phrase in phrases:
+        if "pewneauto.pl" in url:
+            # Fraza "404" i inne luźne dopasowania tekstowe dawały fałszywe trafienia
+            # (np. "404" pojawiające się przypadkowo w zakodowanym bloku JS na
+            # aktywnych ofertach). Serwer poprawnie zwraca HTTP 404/410 dla
+            # nieistniejących ofert (obsłużone wyżej), więc tu tylko potwierdzamy
+            # aktywną ofertę po obecności znacznika og:type="product" - generyczna
+            # strona błędu go nie ma.
+            has_product_marker = 'content="product"' in text and 'property="og:type"' in text
+            if not has_product_marker:
+                result["status"] = "NIEPEWNE"
+                result["note"] = "HTTP 200, ale brak znacznika og:type=product"
+                return result
+            result["status"] = "AKTYWNE"
+            return result
+
+        for phrase in DEAD_PHRASES_OTOMOTO:
             if phrase.lower() in text.lower():
                 result["status"] = "WYGASŁE"
                 result["note"] = f'znaleziono fraze: "{phrase}"'
