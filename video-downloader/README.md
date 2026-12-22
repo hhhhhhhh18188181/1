@@ -17,6 +17,9 @@ Rozszerzenie do Chrome (i Edge, Brave, Opery), które wykrywa wideo na stronach 
 
 Strony otwarte przed instalacją trzeba odświeżyć.
 
+Przy strumieniach HLS i DASH potrzeba chwilowo około trzy razy tyle wolnego miejsca, ile zajmuje film. Pliki robocze znikają po zapisaniu.
+
+
 ## Co działa
 
 - zwykłe pliki (MP4, WebM, MOV, MP3 i podobne)

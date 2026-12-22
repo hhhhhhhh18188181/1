@@ -3,6 +3,29 @@ import {
   Input, MkvOutputFormat, Mp4OutputFormat, Output, StreamTarget,
 } from './vendor/mediabunny.min.mjs';
 
+const MAX_OVERLAP = 1; // sekundy
+
+// Fragmenty strumienia potrafią nachodzić na siebie o kilka milisekund, a w MP4 czas
+// nie może się cofać ani stać w miejscu. Wyrównujemy małe nakładki; null oznacza pakiet do pominięcia.
+function alignAudio(clock, packet, timestamp) {
+  const overlap = clock.end - timestamp;
+  if (overlap > MAX_OVERLAP) throw new Error('Czas w strumieniu cofa się.');
+  // Bez pomijania każda nakładka opóźniałaby dźwięk względem obrazu.
+  if (overlap > 0 && overlap >= packet.duration / 2) return null;
+  const aligned = Math.max(clock.end, timestamp);
+  clock.end = aligned + packet.duration;
+  return aligned;
+}
+
+function alignVideo(clock, packet, timestamp) {
+  if (packet.type === 'key') clock.floor = clock.max;
+  if (clock.floor - timestamp > MAX_OVERLAP) throw new Error('Czas w strumieniu cofa się.');
+  let aligned = timestamp;
+  if (clock.max > 0 && timestamp <= clock.floor) aligned = clock.floor += 0.001;
+  clock.max = Math.max(clock.max, aligned);
+  return aligned;
+}
+
 const split = ({ file, starts }) => starts.map((s, i) => file.slice(s, starts[i + 1] ?? file.size));
 
 async function openTrack(blob, type) {
@@ -38,6 +61,7 @@ export async function remux(main, extraAudio, writable, signal, onProgress) {
   let extension;
   let offset = 0;
   let bytes = 0;
+  const clock = { end: 0, floor: 0, max: 0 }; // end: dźwięk, floor i max: obraz
 
   for (let p = 0; p < mainParts.length; p++) {
     const tracks = (await Promise.all([
@@ -77,9 +101,12 @@ export async function remux(main, extraAudio, writable, signal, onProgress) {
       }
       if (!track) break;
       const packet = track.next;
-      const timestamp = Math.max(0, packet.timestamp - track.base + offset);
-      await sources[track.type].add(packet.clone({ timestamp }), { decoderConfig: track.config });
-      end = Math.max(end, timestamp + packet.duration);
+      const align = track.type === 'audio' ? alignAudio : alignVideo;
+      const timestamp = align(clock, packet, Math.max(0, packet.timestamp - track.base + offset));
+      if (timestamp !== null) {
+        await sources[track.type].add(packet.clone({ timestamp }), { decoderConfig: track.config });
+        end = Math.max(end, timestamp + packet.duration);
+      }
       bytes += packet.byteLength;
       onProgress(Math.min(1, bytes / totalBytes));
       track.next = (await track.packets.next()).value;
