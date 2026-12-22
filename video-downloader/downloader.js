@@ -75,6 +75,7 @@ async function hlsTrack(url) {
 
 async function resolveTracks({ item, choice }) {
   if (item.kind === 'file') return [{ file: item.url }];
+  if (item.kind === 'facebook') return [choice.videoUrl, choice.audioUrl].filter(Boolean).map((file) => ({ file }));
   if (item.kind === 'hls') {
     return Promise.all([choice.videoUrl || item.url, choice.audioUrl].filter(Boolean).map(hlsTrack));
   }

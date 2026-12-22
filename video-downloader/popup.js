@@ -1,7 +1,7 @@
 import { parseHls } from './lib/hls.js';
 import { parseDash } from './lib/dash.js';
 import { parseVimeo } from './lib/vimeo.js';
-import { formatBytes, openDownloader, refererRule, sanitizeName } from './lib/util.js';
+import { formatBytes, formatDuration, openDownloader, refererRule, sanitizeName } from './lib/util.js';
 
 const RULE_BASE = 2_000_000_000;
 const $ = (id) => document.getElementById(id);
@@ -30,6 +30,18 @@ function qualityLabel(v) {
 // Czyta manifest i zwraca listę wyborów oraz adresy, które są tylko jego częściami.
 async function inspect(item) {
   if (item.kind === 'file') return { options: [], audio: () => [], parts: [] };
+  if (item.kind === 'facebook') {
+    const best = (audio) => item.tracks.filter((t) => t.audio === audio).sort((a, b) => b.bandwidth - a.bandwidth);
+    const [audio] = best(true);
+    return {
+      options: best(false).map((t) => ({
+        label: `${qualityLabel(t)}${audio ? '' : ' (bez dźwięku)'}`,
+        choice: { videoUrl: t.url, audioUrl: audio?.url },
+      })),
+      audio: () => [],
+      parts: [],
+    };
+  }
   const response = await fetch(item.url, { credentials: 'include', signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`Serwer odpowiedział błędem ${response.status}.`);
   const text = await response.text();
@@ -66,7 +78,7 @@ async function inspect(item) {
 }
 
 function card({ item, info, error }) {
-  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
+  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', facebook: `Facebook, ${formatDuration(item.duration)}`, file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
   const head = [kind, formatBytes(item.kind === 'file' ? item.size : 0)].filter(Boolean).join(', ');
   const node = el('div', { className: 'card' },
     el('strong', { textContent: head }),
@@ -118,8 +130,9 @@ function render(results) {
     : 'Nie wykryto jeszcze wideo. Włącz odtwarzanie na stronie i otwórz to okno ponownie. Jeśli to nie pomoże, odśwież stronę.';
 }
 
-const items = ((await chrome.storage.session.get(key))[key] || []).reverse();
-const addRules = items.filter((i) => i.kind !== 'file').map((i, n) => refererRule(RULE_BASE + n, i)).filter(Boolean);
+const items = ((await chrome.storage.session.get(key))[key] || []).reverse()
+  .filter((i) => i.kind !== 'facebook' || i.tracks.some((t) => !t.audio));
+const addRules = items.filter((i) => i.kind !== 'file' && i.kind !== 'facebook').map((i, n) => refererRule(RULE_BASE + n, i)).filter(Boolean);
 await chrome.declarativeNetRequest.updateSessionRules({
   removeRuleIds: Array.from({ length: 100 }, (_, n) => RULE_BASE + n),
   addRules,
@@ -136,5 +149,7 @@ const results = await Promise.all(items.map(async (item) => {
   }
 }));
 const parts = new Set(results.flatMap((r) => (r.info?.parts || []).filter((p) => p !== r.item.url)));
-const order = { hls: 0, dash: 0, vimeo: 0, file: 1 };
-render(results.filter((r) => !parts.has(r.item.url)).sort((a, b) => order[a.item.kind] - order[b.item.kind]));
+const order = { hls: 0, dash: 0, vimeo: 0, facebook: 0, file: 1 };
+// Facebook wczytuje na zapas kolejne rolki, więc ta z adresu strony idzie na górę.
+const isOpen = ({ item }) => !!item.videoId && tab.url.includes(item.videoId);
+render(results.filter((r) => !parts.has(r.item.url)).sort((a, b) => isOpen(b) - isOpen(a) || order[a.item.kind] - order[b.item.kind]));

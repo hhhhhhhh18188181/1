@@ -26,7 +26,7 @@ Przy strumieniach HLS i DASH potrzeba chwilowo około trzy razy tyle wolnego mie
 - strumienie HLS i DASH, z wyborem jakości i ścieżki dźwiękowej, składane do MP4 bez utraty jakości
 - nagrywanie transmisji na żywo HLS
 - Vimeo, o ile film nie ma DRM
-- X (Twitter), Facebook i TikTok (publiczne filmy)
+- X (Twitter), Facebook (także rolki) i TikTok, sprawdzone na publicznych filmach
 
 ## Co nie działa
 

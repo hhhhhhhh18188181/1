@@ -33,6 +33,37 @@ const forget = (d) => { sent.delete(d.requestId); };
 chrome.webRequest.onCompleted.addListener(forget, FILTER);
 chrome.webRequest.onErrorOccurred.addListener(forget, FILTER);
 
+// Facebook wysyła obraz i dźwięk jako osobne pliki, pobierane kawałkami przez
+// parametry bytestart i byteend. Opis pliku jest w parametrze efg.
+function facebookTrack(address) {
+  const url = new URL(address);
+  if (!url.hostname.endsWith('.fbcdn.net') || !url.searchParams.has('bytestart')) return null;
+  try {
+    const info = JSON.parse(atob(url.searchParams.get('efg').replace(/-/g, '+').replace(/_/g, '/')));
+    const group = String(info.xpv_asset_id || info.video_id || '');
+    if (!group) return null;
+    const id = url.pathname;
+    url.searchParams.delete('bytestart');
+    url.searchParams.delete('byteend');
+    return {
+      group,
+      videoId: String(info.video_id || ''),
+      duration: info.duration_s || 0,
+      track: { id, url: url.href, audio: /audio/.test(info.vencode_tag || ''), bandwidth: info.bitrate || 0 },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function addFacebookTrack(items, { group, videoId, duration, track }, request) {
+  const index = items.findIndex((i) => i.kind === 'facebook' && i.group === group);
+  if (index < 0) return [...items, { kind: 'facebook', group, videoId, duration, url: track.url, tracks: [track], ...request }].slice(-MAX_ITEMS);
+  const item = items[index];
+  if (item.tracks.some((t) => t.id === track.id)) return null;
+  return items.with(index, { ...item, tracks: [...item.tracks, track] });
+}
+
 function classify(url, contentType, requestType, size) {
   const { pathname, hostname } = new URL(url);
   if (hostname.endsWith('.googlevideo.com')) return null; // YouTube: nieobsługiwane
@@ -40,6 +71,7 @@ function classify(url, contentType, requestType, size) {
     if (/\/(playlist|master)\.json$/.test(pathname)) return { kind: 'vimeo' };
     if (requestType !== 'media' && !/mpegurl|dash\+xml/.test(contentType)) return null; // fragmenty strumienia
   }
+  if (/tiktokcdn/.test(hostname) && pathname.includes('/webapp-desktop/')) return null; // klip techniczny strony
   const ext = /\.([a-z0-9]{2,5})$/i.exec(pathname)?.[1].toLowerCase() || '';
   if (/mpegurl/.test(contentType) || ext === 'm3u8') return { kind: 'hls' };
   if (/dash\+xml/.test(contentType) || ext === 'mpd') return { kind: 'dash' };
@@ -63,12 +95,18 @@ function classify(url, contentType, requestType, size) {
 chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
   if (d.initiator === location.origin) return;
+  const request = { documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
+  const facebook = facebookTrack(d.url);
+  if (facebook) {
+    update(d.tabId, (items) => addFacebookTrack(items, facebook, request));
+    return;
+  }
   const header = (n) => d.responseHeaders.find((h) => h.name.toLowerCase() === n)?.value || '';
   const contentType = header('content-type').toLowerCase();
   const size = Number(/\/(\d+)$/.exec(header('content-range'))?.[1] || header('content-length')) || 0;
   const match = classify(d.url, contentType, d.type, size);
   if (!match) return;
-  const item = { ...match, url: d.url, size, documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
+  const item = { ...match, url: d.url, size, ...request };
   update(d.tabId, (items) => (items.some((i) => i.url === item.url) ? null : [...items, item].slice(-MAX_ITEMS)));
 }, FILTER, ['responseHeaders']);
 

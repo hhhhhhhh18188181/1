@@ -17,6 +17,10 @@ export function formatBytes(n) {
   return `${n.toFixed(i < 2 || n >= 100 ? 0 : 1).replace('.', ',')} ${units[i]}`;
 }
 
+export function formatDuration(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
+}
+
 // Serwery wideo często sprawdzają nagłówek Referer. Dla żądań tego rozszerzenia
 // ustawiamy taki sam, jaki przeglądarka wysłała przy zwykłym odtwarzaniu.
 // Bez tabId reguła dotyczy okienka rozszerzenia i tylko serwera danego strumienia.
