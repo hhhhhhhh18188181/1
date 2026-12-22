@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<title>Pobieranie wideo</title>
+<link rel="stylesheet" href="style.css">
+<body class="job">
+<h1 id="title">Pobieranie wideo</h1>
+<progress id="bar" max="1"></progress>
+<div id="status" role="status">Przygotowuję…</div>
+<div id="details" class="dim"></div>
+<div class="actions">
+  <button id="stop" class="primary" hidden>Zakończ nagrywanie i zapisz</button>
+  <button id="cancel">Anuluj</button>
+  <button id="retry" class="primary" hidden>Spróbuj ponownie</button>
+</div>
+<p id="hint" class="dim">Nie zamykaj tej karty do końca pobierania. Możesz w tym czasie korzystać z innych kart.</p>
+<script type="module" src="downloader.js"></script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+import { openDownloader } from './lib/util.js';
+
+const MAX_ITEMS = 100;
+const FILTER = { urls: ['http://*/*', 'https://*/*'], types: ['media', 'xmlhttprequest', 'object', 'other'] };
+const MIN_XHR_SIZE = 1_000_000; // mniejsze pliki pobierane skryptem to zwykle fragmenty strumienia
+
+// Service worker może zostać uśpiony, więc stan żyje w storage.session,
+// a zmiany idą jedna po drugiej, żeby się nie nadpisywały.
+let queue = Promise.resolve();
+function update(tabId, change) {
+  queue = queue.then(async () => {
+    const key = `tab:${tabId}`;
+    const items = (await chrome.storage.session.get(key))[key] || [];
+    const next = change(items);
+    if (!next) return;
+    if (next.length) await chrome.storage.session.set({ [key]: next });
+    else await chrome.storage.session.remove(key);
+    await chrome.action.setBadgeText({ tabId, text: next.length ? String(next.length) : '' });
+  }).catch(() => {}); // karta mogła zostać w międzyczasie zamknięta
+}
+
+chrome.action.setBadgeBackgroundColor({ color: '#1f6feb' });
+
+const sent = new Map();
+chrome.webRequest.onSendHeaders.addListener((d) => {
+  if (d.tabId < 0) return;
+  const header = (n) => d.requestHeaders.find((h) => h.name.toLowerCase() === n)?.value;
+  sent.set(d.requestId, { referer: header('referer'), origin: header('origin') });
+  if (sent.size > 2000) sent.delete(sent.keys().next().value);
+}, FILTER, ['requestHeaders', 'extraHeaders']);
+
+const forget = (d) => { sent.delete(d.requestId); };
+chrome.webRequest.onCompleted.addListener(forget, FILTER);
+chrome.webRequest.onErrorOccurred.addListener(forget, FILTER);
+
+function classify(url, contentType, requestType, size) {
+  const { pathname, hostname } = new URL(url);
+  if (hostname.endsWith('.googlevideo.com')) return null; // YouTube: nieobsługiwane
+  const ext = /\.([a-z0-9]{2,5})$/i.exec(pathname)?.[1].toLowerCase() || '';
+  if (/mpegurl/.test(contentType) || ext === 'm3u8') return { kind: 'hls' };
+  if (/dash\+xml/.test(contentType) || ext === 'mpd') return { kind: 'dash' };
+  if (/mp2t|iso\.segment/.test(contentType) || /^(ts|m4s|m4f|cmfv|cmfa)$/.test(ext)) return null;
+
+  const fromType = /^(?:video|audio)\/(mp4|webm|ogg|quicktime|x-matroska|x-flv|x-m4v|mpeg|mp3|x-m4a|aac|wav)/.exec(contentType)?.[1];
+  const known = /^(mp4|webm|ogv|ogg|mov|mkv|flv|m4v|mp3|m4a|aac|wav)$/.test(ext);
+  if (!fromType && !(known && /octet-stream|^$/.test(contentType))) return null;
+  if (requestType !== 'media' && size < MIN_XHR_SIZE) return null;
+  const byType = {
+    quicktime: 'mov', 'x-matroska': 'mkv', 'x-flv': 'flv', 'x-m4v': 'm4v', 'x-m4a': 'm4a', mpeg: 'mp3', ogg: 'ogg',
+  };
+  let extension = known ? ext : byType[fromType] || fromType;
+  if (contentType.startsWith('video/mpeg')) extension = 'mpg';
+  else if (!known && contentType.startsWith('audio/mp4')) extension = 'm4a';
+  return { kind: 'file', ext: extension };
+}
+
+chrome.webRequest.onHeadersReceived.addListener((d) => {
+  if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
+  if (d.initiator === location.origin) return;
+  const header = (n) => d.responseHeaders.find((h) => h.name.toLowerCase() === n)?.value || '';
+  const contentType = header('content-type').toLowerCase();
+  const size = Number(/\/(\d+)$/.exec(header('content-range'))?.[1] || header('content-length')) || 0;
+  const match = classify(d.url, contentType, d.type, size);
+  if (!match) return;
+  const item = { ...match, url: d.url, size, documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
+  update(d.tabId, (items) => (items.some((i) => i.url === item.url) ? null : [...items, item].slice(-MAX_ITEMS)));
+}, FILTER, ['responseHeaders']);
+
+chrome.webNavigation.onCommitted.addListener((d) => {
+  // Nowa strona mogła już zacząć pobierać wideo, zanim dotarło to zdarzenie.
+  if (d.frameId === 0) update(d.tabId, (items) => items.filter((i) => i.documents.includes(d.documentId)));
+});
+chrome.tabs.onRemoved.addListener((tabId) => update(tabId, () => []));
+
+// Zwykłe pliki pobiera sama przeglądarka. Gdy serwer odmówi (bo np. wymaga
+// nagłówka Referer), przejmuje to strona pobierania rozszerzenia.
+chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  if (message.type === 'clear') {
+    update(message.tabId, () => []);
+    queue.then(() => reply(true));
+    return true;
+  }
+  if (message.type === 'file') {
+    startFile(message.job).then(() => reply(true));
+    return true;
+  }
+});
+
+async function startFile(job) {
+  try {
+    const id = await chrome.downloads.download({ url: job.item.url, filename: `${job.name}.${job.item.ext}` });
+    await chrome.storage.session.set({ [`download:${id}`]: job });
+    const [state] = await chrome.downloads.search({ id });
+    if (state && state.state !== 'in_progress') await finishFile(id, state.state, state.error);
+  } catch {
+    await openDownloader(job);
+  }
+}
+
+async function finishFile(id, state, error) {
+  const key = `download:${id}`;
+  const job = (await chrome.storage.session.get(key))[key];
+  if (!job) return;
+  await chrome.storage.session.remove(key);
+  if (state === 'interrupted' && /^SERVER_/.test(error || '')) {
+    await chrome.downloads.erase({ id });
+    await openDownloader(job);
+  }
+}
+
+chrome.downloads.onChanged.addListener((d) => {
+  if (d.state && d.state.current !== 'in_progress') finishFile(d.id, d.state.current, d.error?.current);
+});
