@@ -48,7 +48,9 @@ function classify(url, contentType, requestType, size) {
   const fromType = /^(?:video|audio)\/(mp4|webm|ogg|quicktime|x-matroska|x-flv|x-m4v|mpeg|mp3|x-m4a|aac|wav)/.exec(contentType)?.[1];
   const known = /^(mp4|webm|ogv|ogg|mov|mkv|flv|m4v|mp3|m4a|aac|wav)$/.test(ext);
   if (!fromType && !(known && /octet-stream|^$/.test(contentType))) return null;
-  if (requestType !== 'media' && size < MIN_XHR_SIZE) return null;
+  // TikTok pobiera skryptem całe filmy, także krótkie.
+  const wholeFiles = hostname.endsWith('.tiktok.com');
+  if (requestType !== 'media' && !wholeFiles && size < MIN_XHR_SIZE) return null;
   const byType = {
     quicktime: 'mov', 'x-matroska': 'mkv', 'x-flv': 'flv', 'x-m4v': 'm4v', 'x-m4a': 'm4a', mpeg: 'mp3', ogg: 'ogg',
   };
