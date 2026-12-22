@@ -1,12 +1,24 @@
 export function sanitizeName(name) {
-  const clean = (name || '')
+  const clean = [...(name || '').toWellFormed()
     .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[\\/:*?"<>|~]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120)
+    .replace(/[\p{Noncharacter_Code_Point}\ufffd]/gu, '')
+    .trim()].slice(0, 120).join('')
     .replace(/^[. ]+|[. ]+$/g, '');
+  // Windows nie pozwala na nazwy takie jak CON czy aux.txt.
+  if (/^(con|prn|aux|nul|com\d|lpt\d|clock\$)(\.|$)/i.test(clean)) return `wideo ${clean}`;
   return clean || 'wideo';
+}
+
+// Gdy przeglądarka mimo wszystko odrzuci nazwę, film i tak ma się zapisać.
+export async function downloadAs(url, name, extension) {
+  try {
+    return await chrome.downloads.download({ url, filename: `${name}.${extension}` });
+  } catch (e) {
+    if (!/filename/i.test(e.message)) throw e;
+    return chrome.downloads.download({ url, filename: `wideo.${extension}` });
+  }
 }
 
 export function formatBytes(n) {

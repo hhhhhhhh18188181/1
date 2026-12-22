@@ -3,7 +3,7 @@ import { parseDash } from './lib/dash.js';
 import { parseVimeo } from './lib/vimeo.js';
 import { downloadFile, downloadSegments, fetchText, sleep } from './lib/fetcher.js';
 import { remux } from './lib/remux.js';
-import { formatBytes, refererRule } from './lib/util.js';
+import { downloadAs, formatBytes, refererRule } from './lib/util.js';
 
 const $ = (id) => document.getElementById(id);
 const jobId = new URLSearchParams(location.search).get('job');
@@ -119,10 +119,11 @@ async function downloadTrack(track, handle, tracks) {
   }
 }
 
-async function save(file, filename) {
-  const url = URL.createObjectURL(file);
+async function save(file, name, extension) {
+  // Bez podanego typu Chrome uznaje plik za tekst i zmienia końcówkę na .txt.
+  const url = URL.createObjectURL(file.slice(0, file.size, 'application/octet-stream'));
   try {
-    const id = await chrome.downloads.download({ url, filename });
+    const id = await downloadAs(url, name, extension);
     await new Promise((resolve, reject) => {
       const check = async () => {
         const [d] = await chrome.downloads.search({ id });
@@ -168,7 +169,7 @@ async function run(job, folder) {
 
   if (job.item.kind === 'file') {
     setStatus('Zapisuję…');
-    await save(files[0].file, `${job.name}.${job.item.ext}`);
+    await save(files[0].file, job.name, job.item.ext);
     return '';
   }
 
@@ -185,14 +186,14 @@ async function run(job, folder) {
     console.error('Składanie nie powiodło się', e);
     setStatus('Zapisuję…');
     for (const [i, { file }] of files.entries()) {
-      await save(file, `${job.name}${i ? ' (dźwięk)' : ''}.${await rawExtension(file)}`);
+      await save(file, `${job.name}${i ? ' (dźwięk)' : ''}`, await rawExtension(file));
     }
     return files.length > 1
       ? 'Nie udało się połączyć obrazu z dźwiękiem, więc zapisałem je jako dwa osobne pliki.'
       : 'Nie udało się przerobić strumienia na MP4, więc zapisałem go w oryginalnej postaci. Otworzy go np. VLC.';
   }
   setStatus('Zapisuję…');
-  await save(await handle.getFile(), `${job.name}.${extension}`);
+  await save(await handle.getFile(), job.name, extension);
   return '';
 }
 

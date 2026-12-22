@@ -1,4 +1,4 @@
-import { openDownloader } from './lib/util.js';
+import { downloadAs, openDownloader } from './lib/util.js';
 
 const MAX_ITEMS = 100;
 const FILTER = { urls: ['http://*/*', 'https://*/*'], types: ['media', 'xmlhttprequest', 'object', 'other'] };
@@ -132,7 +132,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
 
 async function startFile(job) {
   try {
-    const id = await chrome.downloads.download({ url: job.item.url, filename: `${job.name}.${job.item.ext}` });
+    const id = await downloadAs(job.item.url, job.name, job.item.ext);
     await chrome.storage.session.set({ [`download:${id}`]: job });
     const [state] = await chrome.downloads.search({ id });
     if (state && state.state !== 'in_progress') await finishFile(id, state.state, state.error);
