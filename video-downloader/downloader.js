@@ -1,5 +1,6 @@
 import { parseHls } from './lib/hls.js';
 import { parseDash } from './lib/dash.js';
+import { parseVimeo } from './lib/vimeo.js';
 import { downloadFile, downloadSegments, fetchText, sleep } from './lib/fetcher.js';
 import { remux } from './lib/remux.js';
 import { formatBytes, refererRule } from './lib/util.js';
@@ -78,7 +79,7 @@ async function resolveTracks({ item, choice }) {
     return Promise.all([choice.videoUrl || item.url, choice.audioUrl].filter(Boolean).map(hlsTrack));
   }
   const response = await fetchText(item.url, signal);
-  const mpd = parseDash(response.text, response.url);
+  const mpd = (item.kind === 'vimeo' ? parseVimeo : parseDash)(response.text, response.url);
   if (mpd.drm) throw new Error(mpd.drm);
   const tracks = [mpd.video[choice.video ?? 0], mpd.audio[choice.audio ?? 0]].filter(Boolean);
   if (!tracks.length) throw new Error('Manifest nie zawiera wideo.');

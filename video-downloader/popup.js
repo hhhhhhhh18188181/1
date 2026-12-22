@@ -1,5 +1,6 @@
 import { parseHls } from './lib/hls.js';
 import { parseDash } from './lib/dash.js';
+import { parseVimeo } from './lib/vimeo.js';
 import { formatBytes, openDownloader, refererRule, sanitizeName } from './lib/util.js';
 
 const RULE_BASE = 2_000_000_000;
@@ -33,8 +34,8 @@ async function inspect(item) {
   if (!response.ok) throw new Error(`Serwer odpowiedział błędem ${response.status}.`);
   const text = await response.text();
 
-  if (item.kind === 'dash') {
-    const mpd = parseDash(text, response.url);
+  if (item.kind !== 'hls') {
+    const mpd = (item.kind === 'vimeo' ? parseVimeo : parseDash)(text, response.url);
     if (mpd.drm) throw new Error(mpd.drm);
     if (mpd.live) throw new Error('Transmisje na żywo w formacie DASH nie są obsługiwane.');
     const audio = mpd.audio.map((a, i) => ({ label: `${a.language || 'dźwięk'}, ${Math.round(a.bandwidth / 1000)} kb/s`, choice: { audio: i } }));
@@ -65,7 +66,7 @@ async function inspect(item) {
 }
 
 function card({ item, info, error }) {
-  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
+  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
   const head = [kind, formatBytes(item.kind === 'file' ? item.size : 0)].filter(Boolean).join(', ');
   const node = el('div', { className: 'card' },
     el('strong', { textContent: head }),
@@ -135,5 +136,5 @@ const results = await Promise.all(items.map(async (item) => {
   }
 }));
 const parts = new Set(results.flatMap((r) => (r.info?.parts || []).filter((p) => p !== r.item.url)));
-const order = { hls: 0, dash: 0, file: 1 };
+const order = { hls: 0, dash: 0, vimeo: 0, file: 1 };
 render(results.filter((r) => !parts.has(r.item.url)).sort((a, b) => order[a.item.kind] - order[b.item.kind]));

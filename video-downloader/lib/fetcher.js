@@ -58,6 +58,12 @@ function stripId3(data) {
   return data.subarray(10 + ((data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]));
 }
 
+// Zaszyfrowane ścieżki MP4 są oznaczone typem "encv" lub "enca".
+function isEncrypted(init) {
+  const text = new TextDecoder('latin1').decode(init);
+  return text.includes('encv') || text.includes('enca');
+}
+
 // Pobiera fragmenty równolegle, ale zapisuje je po kolei. Zwraca początki części,
 // czyli miejsca, w których strumień zaczyna się od nowa (np. po reklamie).
 export async function downloadSegments(segments, writable, signal, onProgress) {
@@ -82,6 +88,9 @@ export async function downloadSegments(segments, writable, signal, onProgress) {
       map && once(mapId(map), async () => decrypt(await fetchBytes(map.url, map.range, signal), map.key, segment.sequence)),
       fetchBytes(segment.url, segment.range, signal),
     ]);
+    if (init && isEncrypted(init)) {
+      throw new Error('To wideo jest zabezpieczone DRM. Rozszerzenie nie obsługuje takich materiałów.');
+    }
     const plain = await decrypt(data, segment.key, segment.sequence);
     return { segment, init, data: map ? plain : stripId3(plain) };
   };

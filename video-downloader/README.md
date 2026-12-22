@@ -22,10 +22,11 @@ Strony otwarte przed instalacją trzeba odświeżyć.
 - zwykłe pliki (MP4, WebM, MOV, MP3 i podobne)
 - strumienie HLS i DASH, z wyborem jakości i ścieżki dźwiękowej, składane do MP4 bez utraty jakości
 - nagrywanie transmisji na żywo HLS
+- Vimeo, o ile film nie ma DRM
 
 ## Co nie działa
 
-- materiały z DRM (Netflix, HBO Max, Disney+, Prime Video i podobne)
+- materiały z DRM (Netflix, HBO Max, Disney+, Prime Video, część filmów na Vimeo)
 - YouTube
 - transmisje na żywo DASH
 - napisy

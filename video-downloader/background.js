@@ -36,6 +36,10 @@ chrome.webRequest.onErrorOccurred.addListener(forget, FILTER);
 function classify(url, contentType, requestType, size) {
   const { pathname, hostname } = new URL(url);
   if (hostname.endsWith('.googlevideo.com')) return null; // YouTube: nieobsługiwane
+  if (hostname.endsWith('.vimeocdn.com')) {
+    if (/\/(playlist|master)\.json$/.test(pathname)) return { kind: 'vimeo' };
+    if (requestType !== 'media' && !/mpegurl|dash\+xml/.test(contentType)) return null; // fragmenty strumienia
+  }
   const ext = /\.([a-z0-9]{2,5})$/i.exec(pathname)?.[1].toLowerCase() || '';
   if (/mpegurl/.test(contentType) || ext === 'm3u8') return { kind: 'hls' };
   if (/dash\+xml/.test(contentType) || ext === 'mpd') return { kind: 'dash' };
