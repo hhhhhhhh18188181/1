@@ -15,6 +15,13 @@ const el = (tag, props = {}, ...kids) => {
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const key = `tab:${tab.id}`;
 
+$('audio').checked = !!(await chrome.storage.local.get('audio')).audio;
+$('audio').onchange = async () => {
+  await chrome.runtime.sendMessage({ type: 'audio', enabled: $('audio').checked });
+  if ($('audio').checked) $('audioHint').hidden = false;
+  else location.reload();
+};
+
 $('clear').onclick = async () => {
   await chrome.runtime.sendMessage({ type: 'clear', tabId: tab.id });
   render([]);
@@ -168,6 +175,7 @@ const results = await Promise.all(items.map(async (item) => {
 }));
 const parts = new Set(results.flatMap((r) => (r.info?.parts || []).filter((p) => p !== r.item.url)));
 const order = { hls: 0, dash: 0, vimeo: 0, facebook: 0, file: 1 };
+const rank = ({ item }) => (item.audio ? 2 : order[item.kind]);
 // Facebook wczytuje na zapas kolejne rolki, więc ta z adresu strony idzie na górę.
 const isOpen = ({ item }) => !!item.videoId && tab.url.includes(item.videoId);
 const seen = new Set(); // lista idzie od najnowszych, więc zostaje najświeższy link
@@ -177,4 +185,4 @@ const unique = results.filter((r) => {
   if (id) seen.add(id);
   return true;
 });
-render(unique.sort((a, b) => isOpen(b) - isOpen(a) || order[a.item.kind] - order[b.item.kind]));
+render(unique.sort((a, b) => isOpen(b) - isOpen(a) || rank(a) - rank(b)));

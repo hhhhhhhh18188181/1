@@ -20,6 +20,28 @@ function update(tabId, change) {
   }).catch(() => {}); // karta mogła zostać w międzyczasie zamknięta
 }
 
+// Przy wyłączonym audio dźwięki są od razu odrzucane i nic po nich nie zostaje w pamięci.
+let audioEnabled = false;
+const settingsReady = chrome.storage.local.get('audio').then(({ audio }) => { audioEnabled = !!audio; });
+
+async function setAudio(enabled) {
+  await settingsReady;
+  audioEnabled = enabled;
+  await chrome.storage.local.set({ audio: enabled });
+  if (enabled) return;
+  for (const key of Object.keys(await chrome.storage.session.get(null))) {
+    if (key.startsWith('tab:')) update(Number(key.slice(4)), (items) => items.filter((i) => !i.audio));
+  }
+  await queue;
+}
+
+// Gdy lista jest pełna, najpierw wypada audio, żeby odgłosy z gry nie wypchnęły filmów.
+function addItem(items, item) {
+  const next = [...items, item];
+  if (next.length > MAX_ITEMS) next.splice(Math.max(0, next.findIndex((i) => i.audio)), 1);
+  return next;
+}
+
 chrome.action.setBadgeBackgroundColor({ color: '#1f6feb' });
 
 const sent = new Map();
@@ -59,7 +81,7 @@ function facebookTrack(address) {
 
 function addFacebookTrack(items, { group, videoId, duration, track }, request) {
   const index = items.findIndex((i) => i.kind === 'facebook' && i.group === group);
-  if (index < 0) return [...items, { kind: 'facebook', group, videoId, duration, url: track.url, tracks: [track], ...request }].slice(-MAX_ITEMS);
+  if (index < 0) return addItem(items, { kind: 'facebook', group, videoId, duration, url: track.url, tracks: [track], ...request });
   const item = items[index];
   if (item.tracks.some((t) => t.id === track.id)) return null;
   return items.with(index, { ...item, tracks: [...item.tracks, track] });
@@ -82,15 +104,17 @@ function classify(url, contentType, requestType, size) {
   const known = /^(mp4|webm|ogv|ogg|mov|mkv|flv|m4v|mp3|m4a|aac|wav)$/.test(ext);
   if (!fromType && !(known && /octet-stream|^$/.test(contentType))) return null;
   // TikTok pobiera skryptem całe filmy, także krótkie.
+  const sound = /^audio\/(mpeg|mp3|ogg|wav)/.test(contentType); // to nie są formaty fragmentów
   const wholeFiles = hostname.endsWith('.tiktok.com');
-  if (requestType !== 'media' && !wholeFiles && size < MIN_XHR_SIZE) return null;
+  if (requestType !== 'media' && !wholeFiles && !sound && size < MIN_XHR_SIZE) return null;
+  const audio = contentType.startsWith('audio/') || (!contentType.startsWith('video/') && /^(mp3|m4a|aac|wav)$/.test(ext));
   const byType = {
     quicktime: 'mov', 'x-matroska': 'mkv', 'x-flv': 'flv', 'x-m4v': 'm4v', 'x-m4a': 'm4a', mpeg: 'mp3', ogg: 'ogg',
   };
   let extension = known ? ext : byType[fromType] || fromType;
   if (contentType.startsWith('video/mpeg')) extension = 'mpg';
   else if (!known && contentType.startsWith('audio/mp4')) extension = 'm4a';
-  return { kind: 'file', ext: extension };
+  return { kind: 'file', ext: extension, audio };
 }
 
 // Tytuł zapamiętujemy przy wykryciu filmu: na stronach z wieloma lekcjami lub wpisami
@@ -127,9 +151,14 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const match = classify(d.url, contentType, d.type, size);
   if (!match) return;
   const item = { ...match, url: d.url, size, ...request };
-  update(d.tabId, (items) => (items.some((i) => i.url === item.url) ? null : [...items, item].slice(-MAX_ITEMS)));
-  rememberTitle(d.tabId, item.url);
+  if (item.audio) settingsReady.then(() => audioEnabled && remember(d.tabId, item));
+  else remember(d.tabId, item);
 }, FILTER, ['responseHeaders']);
+
+function remember(tabId, item) {
+  update(tabId, (items) => (items.some((i) => i.url === item.url) ? null : addItem(items, item)));
+  rememberTitle(tabId, item.url);
+}
 
 chrome.webNavigation.onCommitted.addListener((d) => {
   // Nowa strona mogła już zacząć pobierać wideo, zanim dotarło to zdarzenie.
@@ -143,6 +172,10 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message.type === 'clear') {
     update(message.tabId, () => []);
     queue.then(() => reply(true));
+    return true;
+  }
+  if (message.type === 'audio') {
+    setAudio(message.enabled).then(() => reply(true));
     return true;
   }
   if (message.type === 'file') {

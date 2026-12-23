@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pobieracz wideo",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Wykrywa wideo na stronach i zapisuje je na dysku. Bez limitów, bez reklam, bez wysyłania danych.",
   "minimum_chrome_version": "116",
   "permissions": ["webRequest", "webNavigation", "downloads", "storage", "unlimitedStorage", "tabs", "scripting", "declarativeNetRequestWithHostAccess"],

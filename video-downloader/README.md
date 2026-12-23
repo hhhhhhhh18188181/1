@@ -22,7 +22,7 @@ Przy strumieniach HLS i DASH potrzeba chwilowo około trzy razy tyle wolnego mie
 
 ## Co działa
 
-- zwykłe pliki (MP4, WebM, MOV, MP3 i podobne)
+- zwykłe pliki (MP4, WebM, MOV, MP3 i podobne); pliki audio są wykrywane dopiero po zaznaczeniu w okienku „Wykrywaj też audio”
 - strumienie HLS i DASH, z wyborem jakości i ścieżki dźwiękowej, składane do MP4 bez utraty jakości
 - nagrywanie transmisji na żywo HLS
 - Vimeo, o ile film nie ma DRM
