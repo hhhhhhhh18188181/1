@@ -1,4 +1,5 @@
 import { downloadAs, openDownloader } from './lib/util.js';
+import { findTitle } from './lib/title.js';
 
 const MAX_ITEMS = 100;
 const FILTER = { urls: ['http://*/*', 'https://*/*'], types: ['media', 'xmlhttprequest', 'object', 'other'] };
@@ -92,13 +93,32 @@ function classify(url, contentType, requestType, size) {
   return { kind: 'file', ext: extension };
 }
 
+// Tytuł zapamiętujemy przy wykryciu filmu: na stronach z wieloma lekcjami lub wpisami
+// zmienia się on po przejściu dalej. Chwila zwłoki daje stronie czas na jego ustawienie.
+function rememberTitle(tabId, url) {
+  setTimeout(async () => {
+    const key = `tab:${tabId}`;
+    const item = (await chrome.storage.session.get(key))[key]?.find((i) => i.url === url);
+    if (!item || item.page) return;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return;
+    const { title, post } = await findTitle(tabId, item);
+    update(tabId, (items) => {
+      // Ten sam opis wpisu po raz drugi oznacza film wczytany na zapas, którego jeszcze nie widać.
+      const preloaded = post && items.some((i) => i.url !== url && i.post && i.title === title);
+      return items.map((i) => (i.url === url ? { ...i, title: preloaded ? '' : title, post, page: tab.url } : i));
+    });
+  }, 1500);
+}
+
 chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
   if (d.initiator === location.origin) return;
-  const request = { documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
+  const request = { frameId: d.frameId, documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
   const facebook = facebookTrack(d.url);
   if (facebook) {
     update(d.tabId, (items) => addFacebookTrack(items, facebook, request));
+    rememberTitle(d.tabId, facebook.track.url);
     return;
   }
   const header = (n) => d.responseHeaders.find((h) => h.name.toLowerCase() === n)?.value || '';
@@ -108,6 +128,7 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (!match) return;
   const item = { ...match, url: d.url, size, ...request };
   update(d.tabId, (items) => (items.some((i) => i.url === item.url) ? null : [...items, item].slice(-MAX_ITEMS)));
+  rememberTitle(d.tabId, item.url);
 }, FILTER, ['responseHeaders']);
 
 chrome.webNavigation.onCommitted.addListener((d) => {
@@ -141,10 +162,13 @@ async function startFile(job) {
   }
 }
 
+// O końcu pobierania może poinformować i startFile, i zdarzenie onChanged, a obsłużyć trzeba je raz.
+const finished = new Set();
 async function finishFile(id, state, error) {
   const key = `download:${id}`;
   const job = (await chrome.storage.session.get(key))[key];
-  if (!job) return;
+  if (!job || finished.has(id)) return;
+  finished.add(id);
   await chrome.storage.session.remove(key);
   if (state === 'interrupted' && /^SERVER_/.test(error || '')) {
     await chrome.downloads.erase({ id });

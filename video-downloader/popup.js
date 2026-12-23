@@ -2,6 +2,7 @@ import { parseHls } from './lib/hls.js';
 import { parseDash } from './lib/dash.js';
 import { parseVimeo } from './lib/vimeo.js';
 import { formatBytes, formatDuration, openDownloader, refererRule, sanitizeName } from './lib/util.js';
+import { cleanTitle, findTitle } from './lib/title.js';
 
 const RULE_BASE = 2_000_000_000;
 const $ = (id) => document.getElementById(id);
@@ -13,7 +14,6 @@ const el = (tag, props = {}, ...kids) => {
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const key = `tab:${tab.id}`;
-$('name').value = sanitizeName(tab.title);
 
 $('clear').onclick = async () => {
   await chrome.runtime.sendMessage({ type: 'clear', tabId: tab.id });
@@ -77,12 +77,29 @@ async function inspect(item) {
   };
 }
 
-function card({ item, info, error }) {
+async function titleOf(item) {
+  const { hostname } = new URL(tab.url);
+  if (item.post) return item.title || `Kolejny film z ${hostname}`;
+  // Dopóki strona się nie zmieniła, aktualny tytuł jest pewniejszy od zapamiętanego.
+  const live = !item.page || item.page === tab.url ? (await findTitle(tab.id, item)).title : '';
+  if (live || item.title) return live || item.title;
+  if (item.kind === 'facebook') return `Facebook ${item.videoId}`;
+  return cleanTitle(tab.title) || `Wideo z ${hostname}`;
+}
+
+// To samo wideo na Vimeo bywa wczytywane kilka razy, pod adresami różniącymi się tylko podpisem.
+function vimeoId({ item }) {
+  const { hostname, pathname } = new URL(item.url);
+  return hostname.endsWith('.vimeocdn.com') ? /\/([0-9a-f]{8}-[0-9a-f-]{27})\//.exec(pathname)?.[1] : null;
+}
+
+function card({ item, info, error, title }) {
   const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', facebook: `Facebook, ${formatDuration(item.duration)}`, file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
   const head = [kind, formatBytes(item.kind === 'file' ? item.size : 0)].filter(Boolean).join(', ');
+  const name = el('input', { className: 'name', value: sanitizeName(title), title, ariaLabel: 'Tytuł filmu i nazwa pliku' });
   const node = el('div', { className: 'card' },
-    el('strong', { textContent: head }),
-    el('div', { className: 'dim url', textContent: item.url, title: item.url }));
+    name,
+    el('div', { className: 'dim url', textContent: `${head}, ${new URL(item.url).hostname}`, title: item.url }));
   if (error) {
     node.append(el('div', { className: 'bad', textContent: error }));
     return node;
@@ -107,7 +124,7 @@ function card({ item, info, error }) {
   button.onclick = async () => {
     button.disabled = true;
     const choice = { ...info.options[quality.value]?.choice, ...audioOptions[audio.value]?.choice };
-    const job = { item, choice, name: sanitizeName($('name').value) };
+    const job = { item, choice, name: sanitizeName(name.value) };
     if (item.kind === 'file') {
       await chrome.runtime.sendMessage({ type: 'file', job });
       button.textContent = 'Pobieranie…';
@@ -123,7 +140,7 @@ function card({ item, info, error }) {
 
 function render(results) {
   $('list').replaceChildren(...results.map(card));
-  $('nameLabel').hidden = $('clear').hidden = !results.length;
+  $('clear').hidden = !results.length;
   $('empty').hidden = !!results.length;
   $('empty').textContent = /(^|\.)youtube\.com$/.test(tab.url ? new URL(tab.url).hostname : '')
     ? 'YouTube nie jest obsługiwany.'
@@ -142,14 +159,22 @@ if (items.length) {
   $('empty').hidden = false;
 }
 const results = await Promise.all(items.map(async (item) => {
+  const title = await titleOf(item);
   try {
-    return { item, info: await inspect(item) };
+    return { item, title, info: await inspect(item) };
   } catch (e) {
-    return { item, error: e.message };
+    return { item, title, error: e.message };
   }
 }));
 const parts = new Set(results.flatMap((r) => (r.info?.parts || []).filter((p) => p !== r.item.url)));
 const order = { hls: 0, dash: 0, vimeo: 0, facebook: 0, file: 1 };
 // Facebook wczytuje na zapas kolejne rolki, więc ta z adresu strony idzie na górę.
 const isOpen = ({ item }) => !!item.videoId && tab.url.includes(item.videoId);
-render(results.filter((r) => !parts.has(r.item.url)).sort((a, b) => isOpen(b) - isOpen(a) || order[a.item.kind] - order[b.item.kind]));
+const seen = new Set(); // lista idzie od najnowszych, więc zostaje najświeższy link
+const unique = results.filter((r) => {
+  const id = !r.error && vimeoId(r);
+  if (parts.has(r.item.url) || (id && seen.has(id))) return false;
+  if (id) seen.add(id);
+  return true;
+});
+render(unique.sort((a, b) => isOpen(b) - isOpen(a) || order[a.item.kind] - order[b.item.kind]));
