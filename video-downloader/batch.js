@@ -216,7 +216,8 @@ $('stop').onclick = () => {
   $('stop').hidden = true;
   $('frame').querySelector('iframe')?.contentDocument.getElementById('cancel')?.click();
 };
-window.addEventListener('beforeunload', (e) => { if (running) e.preventDefault(); });
+// Chrome pyta o zamknięcie tylko wtedy, gdy ktoś kliknął coś na stronie, a inaczej zapisuje błąd.
+window.addEventListener('beforeunload', (e) => { if (running && navigator.userActivation.hasBeenActive) e.preventDefault(); });
 window.addEventListener('pagehide', () => { if (running) cleanUp(); });
 
 if (params.has('list')) {

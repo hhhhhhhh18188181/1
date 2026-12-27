@@ -213,7 +213,8 @@ async function cleanLeftovers(root) {
 $('cancel').onclick = () => (running ? abort.abort(new Error('Pobieranie anulowane.')) : window.close());
 $('stop').onclick = () => { stopRecording.abort(); $('stop').disabled = true; };
 $('retry').onclick = () => location.reload();
-window.addEventListener('beforeunload', (e) => { if (running) e.preventDefault(); });
+// Chrome pyta o zamknięcie tylko wtedy, gdy ktoś kliknął coś na stronie, a inaczej zapisuje błąd.
+window.addEventListener('beforeunload', (e) => { if (running && navigator.userActivation.hasBeenActive) e.preventDefault(); });
 
 // Blokada chroni też kartę w tle przed uśpieniem przez Chrome.
 await navigator.locks.request(jobId || 'none', async () => {
