@@ -9,7 +9,7 @@ function readPage(videoId, duration) {
     block = block.parentElement;
     if (!block || block.querySelectorAll('[data-video-id]').length > 1) break;
     facebook = [...block.querySelectorAll('span[dir="auto"], div[dir="auto"]')].map(text)
-      .filter((t) => t.length > 15).sort((a, b) => b.length - a.length)[0] || '';
+      .filter((t) => t.length > 15 && !/\S{40}/.test(t)).sort((a, b) => b.length - a.length)[0] || '';
   }
 
   // Na profilach numeru brakuje, więc film rozpoznajemy po długości.
@@ -36,9 +36,12 @@ function readPage(videoId, duration) {
     post = post.parentElement;
     if (post?.querySelectorAll('video').length > 1) post = null; // to już blok z kilkoma wpisami
   }
+  // W odpowiedzi na X nad filmem jest też wpis, do którego się odnosi. Właściwy opis to ostatni przed filmem.
+  const texts = [...(post?.querySelectorAll(captions) || [])];
+  const before = texts.filter((t) => t.compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING);
   return {
     facebook,
-    post: text(post?.querySelector(captions)),
+    post: text(before.at(-1) || texts[0]),
     // Tytuł, który odtwarzacz podaje systemowi (np. na ekranie blokady).
     media: navigator.mediaSession?.metadata?.title,
     title: document.title,
@@ -46,11 +49,13 @@ function readPage(videoId, duration) {
   };
 }
 
-const GENERIC = /^(video|wideo|player|embed(ded)?|iframe|index|untitled|home|twitter embed|x|twitter|facebook|vimeo|tiktok|log in|zaloguj się|tiktok - make your day)$|\b(player|odtwarzacz)$/i;
+const GENERIC = /^(video|wideo|player|embed(ded)?|iframe|index|untitled|home|twitter embed|x|twitter|facebook|instagram|vimeo|tiktok|log in|zaloguj się|tiktok - make your day)$|\b(player|odtwarzacz)$/i;
 
 export function cleanTitle(title, site) {
   let clean = (title || '').replace(/\s+/g, ' ').trim()
+    .replace(/\s*(?:…|\.{3})\s*(?:Wyświetl więcej|Zobacz więcej|więcej|See more|more)$/i, '')
     .replace(/^\(\d+\+?\)\s*/, '') // licznik powiadomień: "(3) Tytuł"
+    .replace(/ from (?:(?! from ).)+ on Vimeo$/, '') // "Tytuł from Autor on Vimeo"
     .replace(/\s(?:on Vimeo|\/ X|\/ Twitter)$|\s\|\s(?:Facebook|TikTok|Vimeo)$/i, '');
   for (const separator of site ? [' - ', ' | ', ' – ', ' — ', ' · ', ' :: '] : []) {
     if (clean.toLowerCase().endsWith((separator + site).toLowerCase())) clean = clean.slice(0, -(separator + site).length);
@@ -64,7 +69,7 @@ async function read(tabId, target, item) {
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId, ...target }, func: readPage, args: [item.videoId || '', item.duration || 0],
     });
-    if (item.videoId) return { title: result.facebook };
+    if (item.videoId) return { title: cleanTitle(result.facebook) };
     if (result.post) return { title: result.post, post: true };
     return { title: result.media?.trim() || cleanTitle(result.title, result.site) };
   } catch {

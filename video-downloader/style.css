@@ -14,7 +14,10 @@ button:disabled { opacity: .5; cursor: default; }
 
 .popup { width: 400px; padding: 12px; }
 .popup header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.card .name { width: 100%; font-weight: 600; margin-bottom: 4px; text-overflow: ellipsis; }
+.card .head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.card .head input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+.card .name { flex: 1; min-width: 0; font-weight: 600; text-overflow: ellipsis; }
+.popup .wide { width: 100%; margin-top: 10px; }
 .popup .check { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; cursor: pointer; }
 #hint { margin-bottom: 12px; }
 #hint p { margin: 0 0 8px; }
@@ -22,6 +25,10 @@ button:disabled { opacity: .5; cursor: default; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 8px; }
 .card .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .row { display: flex; gap: 8px; margin-top: 8px; }
+.popup details { margin-top: 12px; }
+.popup summary { cursor: pointer; color: var(--dim); }
+.card:has(> .preview) { position: relative; min-height: 116px; padding-left: 84px; }
+.card .preview { position: absolute; left: 10px; top: 10px; width: 64px; height: 96px; object-fit: cover; border-radius: 4px; background: #000; }
 .card select { flex: 1; min-width: 0; }
 .card .row button { margin-left: auto; }
 
@@ -29,3 +36,20 @@ button:disabled { opacity: .5; cursor: default; }
 .job h1 { font-size: 20px; overflow-wrap: anywhere; }
 .job progress { width: 100%; height: 12px; margin: 20px 0 8px; accent-color: var(--accent); }
 .job .actions { display: flex; gap: 8px; margin-top: 20px; }
+.embedded { margin: 0; padding: 0; max-width: none; }
+.embedded h1 { font-size: 14px; }
+.embedded progress { margin: 8px 0 4px; }
+.embedded .actions, .embedded #hint { display: none; }
+
+.batch { max-width: 760px; margin: 32px auto; padding: 0 20px; }
+.batch h1 { font-size: 20px; }
+.batch label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.batch input { accent-color: var(--accent); margin: 0; }
+.batch .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0; }
+.batch ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.batch li { padding: 8px 12px; }
+.batch li + li { border-top: 1px solid var(--line); }
+.batch li .state { margin-left: 21px; }
+.batch li .state:empty { display: none; }
+.batch li.active { background: var(--card); }
+.batch iframe { width: 100%; height: 100px; border: 0; display: block; margin: 16px 0; }

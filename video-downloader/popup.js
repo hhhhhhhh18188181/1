@@ -1,8 +1,7 @@
-import { parseHls } from './lib/hls.js';
-import { parseDash } from './lib/dash.js';
-import { parseVimeo } from './lib/vimeo.js';
-import { formatBytes, formatDuration, openDownloader, refererRule, sanitizeName } from './lib/util.js';
-import { cleanTitle, findTitle } from './lib/title.js';
+import { loadResults } from './lib/items.js';
+import { cleanTitle } from './lib/title.js';
+import { findOnScreen, hasPreview, preview } from './lib/screen.js';
+import { formatBytes, formatDuration, openDownloader, sanitizeName } from './lib/util.js';
 
 const OFF_TEXT = 'Szukanie jest wyłączone. Włącz je, gdy chcesz coś pobrać.';
 const RULE_BASE = 2_000_000_000;
@@ -45,85 +44,27 @@ $('clear').onclick = async () => {
   render([]);
 };
 
-function qualityLabel(v) {
-  if (v.audioOnly) return 'Tylko dźwięk';
-  const parts = [v.height ? `${v.height}p${v.fps > 30 ? v.fps : ''}` : 'Wideo'];
-  if (v.bandwidth) parts.push(`${(v.bandwidth / 1e6).toFixed(1).replace('.', ',')} Mb/s`);
-  return parts.join(', ');
+// Pobieranie kilku pozycji naraz: zaznaczonych, a gdy nic nie zaznaczono, wszystkich.
+let picks = [];
+const chosen = () => (picks.some((p) => p.pick.checked) ? picks.filter((p) => p.pick.checked) : picks);
+function updateAll() {
+  for (const { pick } of picks) pick.hidden = picks.length < 2;
+  $('all').hidden = picks.length < 2;
+  $('all').textContent = `Pobierz ${picks.some((p) => p.pick.checked) ? 'zaznaczone' : 'wszystkie'} (${chosen().length})`;
 }
-
-// Czyta manifest i zwraca listę wyborów oraz adresy, które są tylko jego częściami.
-async function inspect(item) {
-  if (item.kind === 'file') return { options: [], audio: () => [], parts: [] };
-  if (item.kind === 'facebook') {
-    const best = (audio) => item.tracks.filter((t) => t.audio === audio).sort((a, b) => b.bandwidth - a.bandwidth);
-    const [audio] = best(true);
-    return {
-      options: best(false).map((t) => ({
-        label: `${qualityLabel(t)}${audio ? '' : ' (bez dźwięku)'}`,
-        choice: { videoUrl: t.url, audioUrl: audio?.url },
-      })),
-      audio: () => [],
-      parts: [],
-    };
-  }
-  const response = await fetch(item.url, { credentials: 'include', signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error(`Serwer odpowiedział błędem ${response.status}.`);
-  const text = await response.text();
-
-  if (item.kind !== 'hls') {
-    const mpd = (item.kind === 'vimeo' ? parseVimeo : parseDash)(text, response.url);
-    if (mpd.drm) throw new Error(mpd.drm);
-    if (mpd.live) throw new Error('Transmisje na żywo w formacie DASH nie są obsługiwane.');
-    const audio = mpd.audio.map((a, i) => ({ label: `${a.language || 'dźwięk'}, ${Math.round(a.bandwidth / 1000)} kb/s`, choice: { audio: i } }));
-    return {
-      options: mpd.video.map((v, i) => ({ label: qualityLabel(v), choice: { video: i } })),
-      audio: () => audio,
-      parts: [...mpd.video, ...mpd.audio].flatMap((t) => t.segments.map((s) => s.url)),
-    };
-  }
-
-  const hls = parseHls(text, response.url);
-  if (hls.drm) throw new Error(hls.drm);
-  if (hls.type === 'media') {
-    return {
-      options: [{ label: hls.endList ? 'Wideo' : 'Transmisja na żywo', choice: { videoUrl: response.url } }],
-      audio: () => [],
-      parts: hls.segments.map((s) => s.url),
-    };
-  }
-  const variants = [...hls.variants].sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-  return {
-    options: variants.map((v) => ({ label: qualityLabel(v), choice: { videoUrl: v.url }, group: v.audioGroup })),
-    audio: (option) => [...(hls.audio[option?.group] || [])]
-      .sort((a, b) => b.isDefault - a.isDefault)
-      .map((a) => ({ label: a.name, choice: { audioUrl: a.url } })),
-    parts: [...variants.map((v) => v.url), ...Object.values(hls.audio).flat().map((a) => a.url)],
-  };
-}
-
-async function titleOf(item) {
-  const { hostname } = new URL(tab.url);
-  if (item.post) return item.title || `Kolejny film z ${hostname}`;
-  // Dopóki strona się nie zmieniła, aktualny tytuł jest pewniejszy od zapamiętanego.
-  const live = !item.page || item.page === tab.url ? (await findTitle(tab.id, item)).title : '';
-  if (live || item.title) return live || item.title;
-  if (item.kind === 'facebook') return `Facebook ${item.videoId}`;
-  return cleanTitle(tab.title) || `Wideo z ${hostname}`;
-}
-
-// To samo wideo na Vimeo bywa wczytywane kilka razy, pod adresami różniącymi się tylko podpisem.
-function vimeoId({ item }) {
-  const { hostname, pathname } = new URL(item.url);
-  return hostname.endsWith('.vimeocdn.com') ? /\/([0-9a-f]{8}-[0-9a-f-]{27})\//.exec(pathname)?.[1] : null;
-}
+$('all').onclick = async () => {
+  const id = crypto.randomUUID();
+  await chrome.storage.session.set({ [`list:${id}`]: chosen().map((p) => p.makeJob()) });
+  await chrome.tabs.create({ url: `batch.html?list=${id}` });
+  window.close();
+};
 
 function card({ item, info, error, title }) {
-  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', facebook: `Facebook, ${formatDuration(item.duration)}`, file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
+  const kind = { hls: 'Strumień HLS', dash: 'Strumień DASH', vimeo: 'Vimeo', facebook: `${/instagram/.test(item.url) ? 'Instagram' : 'Facebook'}, ${formatDuration(item.duration)}`, file: `Plik ${item.ext?.toUpperCase()}` }[item.kind];
   const head = [kind, formatBytes(item.kind === 'file' ? item.size : 0)].filter(Boolean).join(', ');
   const name = el('input', { className: 'name', value: sanitizeName(title), title, ariaLabel: 'Tytuł filmu i nazwa pliku' });
   const node = el('div', { className: 'card' },
-    name,
+    el('div', { className: 'head' }, name),
     el('div', { className: 'dim url', textContent: `${head}, ${new URL(item.url).hostname}`, title: item.url }));
   if (error) {
     node.append(el('div', { className: 'bad', textContent: error }));
@@ -146,10 +87,17 @@ function card({ item, info, error, title }) {
   row.append(audio);
 
   const button = el('button', { className: 'primary', textContent: 'Pobierz' });
+  const makeJob = () => ({
+    item,
+    choice: { ...info.options[quality.value]?.choice, ...audioOptions[audio.value]?.choice },
+    name: sanitizeName(name.value),
+  });
+  const pick = el('input', { type: 'checkbox', ariaLabel: 'Zaznacz do pobrania', onchange: updateAll });
+  name.before(pick);
+  picks.push({ pick, makeJob });
   button.onclick = async () => {
     button.disabled = true;
-    const choice = { ...info.options[quality.value]?.choice, ...audioOptions[audio.value]?.choice };
-    const job = { item, choice, name: sanitizeName(name.value) };
+    const job = makeJob();
     if (item.kind === 'file') {
       await chrome.runtime.sendMessage({ type: 'file', job });
       button.textContent = 'Pobieranie…';
@@ -163,8 +111,28 @@ function card({ item, info, error, title }) {
   return node;
 }
 
-function render(results) {
-  $('list').replaceChildren(...results.map(card));
+function addPreviews(list, results) {
+  for (const [i, { item }] of results.entries()) {
+    const node = list.children[i];
+    if (hasPreview(item) && !node.querySelector('.preview')) node.prepend(preview(item));
+  }
+}
+
+function render(results, onScreen = []) {
+  const main = onScreen.length ? onScreen : results;
+  const others = results.filter((r) => !main.includes(r));
+  picks = [];
+  $('list').replaceChildren(...main.map(card));
+  $('others').hidden = !others.length;
+  $('others').open = false;
+  $('othersTitle').textContent = `Inne wykryte filmy (${others.length})`;
+  $('otherList').replaceChildren(...others.map(card));
+  // Miniatury są potrzebne tylko przy wyborze z kilku pozycji, a w zwiniętej liście dopiero po rozwinięciu.
+  if (main.length > 1) addPreviews($('list'), main);
+  $('others').ontoggle = () => $('others').open && addPreviews($('otherList'), others);
+  if (others.length) $('others').append($('all'));
+  else $('list').after($('all'));
+  updateAll();
   $('clear').hidden = !results.length;
   $('empty').hidden = !!results.length;
   $('empty').textContent = /(^|\.)youtube\.com$/.test(tab.url ? new URL(tab.url).hostname : '')
@@ -173,35 +141,19 @@ function render(results) {
     : 'Nie wykryto jeszcze wideo. Włącz odtwarzanie na stronie i otwórz to okno ponownie. Jeśli to nie pomoże, odśwież stronę.';
 }
 
-const items = ((await chrome.storage.session.get(key))[key] || []).reverse()
-  .filter((i) => i.kind !== 'facebook' || i.tracks.some((t) => !t.audio));
-const addRules = items.filter((i) => i.kind !== 'file' && i.kind !== 'facebook').map((i, n) => refererRule(RULE_BASE + n, i)).filter(Boolean);
-await chrome.declarativeNetRequest.updateSessionRules({
-  removeRuleIds: Array.from({ length: 100 }, (_, n) => RULE_BASE + n),
-  addRules,
-});
-if (items.length) {
+$('many').hidden = !/^https?:/.test(tab.url || '');
+$('many').onclick = async () => {
+  await chrome.tabs.create({ url: `batch.html?tab=${tab.id}` });
+  window.close();
+};
+
+if ((await chrome.storage.session.get(key))[key]) {
   $('empty').textContent = 'Sprawdzam dostępne jakości…';
   $('empty').hidden = false;
 }
-const results = await Promise.all(items.map(async (item) => {
-  const title = await titleOf(item);
-  try {
-    return { item, title, info: await inspect(item) };
-  } catch (e) {
-    return { item, title, error: e.message };
-  }
-}));
-const parts = new Set(results.flatMap((r) => (r.info?.parts || []).filter((p) => p !== r.item.url)));
-const order = { hls: 0, dash: 0, vimeo: 0, facebook: 0, file: 1 };
-const rank = ({ item }) => (item.audio ? 2 : order[item.kind]);
-// Facebook wczytuje na zapas kolejne rolki, więc ta z adresu strony idzie na górę.
-const isOpen = ({ item }) => !!item.videoId && tab.url.includes(item.videoId);
-const seen = new Set(); // lista idzie od najnowszych, więc zostaje najświeższy link
-const unique = results.filter((r) => {
-  const id = !r.error && vimeoId(r);
-  if (parts.has(r.item.url) || (id && seen.has(id))) return false;
-  if (id) seen.add(id);
-  return true;
-});
-render(unique.sort((a, b) => isOpen(b) - isOpen(a) || rank(a) - rank(b)));
+const results = await loadResults(tab, RULE_BASE);
+const { matched, caption } = results.length > 1 || /instagram/.test(tab.url) ? await findOnScreen(tab, results) : { matched: [] };
+for (const r of matched) {
+  if (/^(Facebook|Instagram)( \d+)?$/.test(r.title)) r.title = cleanTitle(caption) || cleanTitle(tab.title) || r.title;
+}
+render(results, matched);

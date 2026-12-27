@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<title>Pobieranie wielu filmów</title>
+<link rel="stylesheet" href="style.css">
+<body class="batch">
+<h1>Pobieranie wielu filmów</h1>
+<p id="intro">Wczytuję listę lekcji…</p>
+<div class="bar" id="options" hidden>
+  <label><input type="checkbox" id="toggle"> Zaznacz wszystkie</label>
+  <label><input type="checkbox" id="numbers"> Dodaj numery na początku nazw plików</label>
+  <button id="refresh">Wczytaj listę ponownie</button>
+</div>
+<ul id="list"></ul>
+<div class="bar">
+  <button id="start" class="primary" hidden></button>
+  <button id="stop" hidden>Zatrzymaj</button>
+  <span id="summary" role="status"></span>
+</div>
+<div id="frame"></div>
+<script type="module" src="batch.js"></script>
+</body>
+</html>

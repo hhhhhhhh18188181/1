@@ -76,11 +76,11 @@ function onSendHeaders(d) {
 
 const forget = (d) => { sent.delete(d.requestId); };
 
-// Facebook wysyła obraz i dźwięk jako osobne pliki, pobierane kawałkami przez
+// Facebook i Instagram wysyłają obraz i dźwięk jako osobne pliki, pobierane kawałkami przez
 // parametry bytestart i byteend. Opis pliku jest w parametrze efg.
 function facebookTrack(address) {
   const url = new URL(address);
-  if (!url.hostname.endsWith('.fbcdn.net') || !url.searchParams.has('bytestart')) return null;
+  if (!/\.(fbcdn\.net|cdninstagram\.com)$/.test(url.hostname) || !url.searchParams.has('bytestart')) return null;
   try {
     const info = JSON.parse(atob(url.searchParams.get('efg').replace(/-/g, '+').replace(/_/g, '/')));
     const group = String(info.xpv_asset_id || info.video_id || '');

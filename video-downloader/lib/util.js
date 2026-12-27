@@ -43,16 +43,20 @@ export function refererRule(id, item, tabId) {
   if (!requestHeaders.length) return null;
   const condition = {
     initiatorDomains: [chrome.runtime.id],
-    resourceTypes: ['xmlhttprequest'],
+    resourceTypes: ['xmlhttprequest', 'media'],
   };
   if (tabId) condition.tabIds = [tabId];
   else condition.requestDomains = [new URL(item.url).hostname];
   return { id, priority: tabId ? 2 : 1, action: { type: 'modifyHeaders', requestHeaders }, condition };
 }
 
-export async function openDownloader(job) {
+export async function storeJob(job) {
   const id = crypto.randomUUID();
   await chrome.storage.session.set({ [`job:${id}`]: job });
-  const tab = await chrome.tabs.create({ url: `downloader.html?job=${id}` });
+  return id;
+}
+
+export async function openDownloader(job) {
+  const tab = await chrome.tabs.create({ url: `downloader.html?job=${await storeJob(job)}` });
   chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
 }

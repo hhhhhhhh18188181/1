@@ -12,6 +12,9 @@ const abort = new AbortController();
 const stopRecording = new AbortController();
 const { signal } = abort;
 let running = true;
+// Przy pobieraniu wielu filmów ta strona działa jako ramka na stronie batch.html.
+const embedded = window !== window.parent;
+if (embedded) document.body.classList.add('embedded');
 
 const setStatus = (text) => { $('status').textContent = text; };
 function setProgress(fraction) {
@@ -151,6 +154,7 @@ async function rawExtension(file) {
 async function run(job, folder) {
   const tracks = await resolveTracks(job);
   if (tracks.some((t) => t.live)) {
+    if (embedded) throw new Error('To transmisja na żywo. Pobierz ją osobno.');
     setStatus('Nagrywam transmisję na żywo…');
     $('stop').hidden = false;
   } else {
@@ -215,6 +219,7 @@ window.addEventListener('beforeunload', (e) => { if (running) e.preventDefault()
 await navigator.locks.request(jobId || 'none', async () => {
   const root = await navigator.storage.getDirectory();
   const tab = await chrome.tabs.getCurrent();
+  let result;
   try {
     const job = (await chrome.storage.session.get(jobKey))[jobKey];
     if (!job) throw new Error('To zadanie już nie istnieje. Zacznij pobieranie jeszcze raz ze strony z wideo.');
@@ -223,12 +228,15 @@ await navigator.locks.request(jobId || 'none', async () => {
     const rule = refererRule(tab.id, job.item, tab.id);
     await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tab.id], addRules: rule ? [rule] : [] });
     const note = await run(job, await root.getDirectoryHandle(jobId, { create: true }));
+    result = { ok: true, note };
+    await chrome.storage.session.remove(jobKey);
     setProgress(1);
     document.title = 'Gotowe';
-    setStatus(note ? `Gotowe. ${note}` : 'Gotowe. Plik jest w folderze pobranych.');
+    setStatus(note ? `Gotowe. ${note}` : 'Gotowe. Plik jest w folderze pobranych, ta karta zaraz się zamknie.');
     $('hint').hidden = true;
   } catch (e) {
     console.error(e);
+    result = { ok: false };
     setProgress(0);
     document.title = 'Błąd pobierania';
     $('status').className = 'bad';
@@ -241,5 +249,7 @@ await navigator.locks.request(jobId || 'none', async () => {
     $('cancel').textContent = 'Zamknij kartę';
     await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tab.id] }).catch(() => {});
     if (jobId) await root.removeEntry(jobId, { recursive: true }).catch(() => {});
+    if (embedded) window.parent.postMessage({ job: jobId, ...result, text: $('status').textContent }, location.origin);
+    else if (result.ok && !result.note) setTimeout(() => chrome.tabs.remove(tab.id), 2000);
   }
 });
