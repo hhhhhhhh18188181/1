@@ -1,18 +1,21 @@
-// Transkrypcję pobiera sam YouTube, gdy otwiera się jego panel „Transkrypcja".
-// Dodatek otwiera ten panel, odczytuje odpowiedź serwera i zapisuje ją jako .txt.
+// Działa wewnątrz strony YouTube. Pyta YouTube o transkrypcję tak, jak robi to panel „Transkrypcja".
+// Gdy to zawiedzie, otwiera ten panel i odczytuje odpowiedź, którą dostała strona.
 (() => {
+  const text = window.transcriptText; // z text.js
   const BUTTON_ID = "yt-txt-button";
   const LABEL = "Pobierz transkrypcję";
   const OPEN_BUTTON = "ytd-watch-flexy ytd-video-description-transcript-section-renderer button";
   const OPEN_PANEL =
     'ytd-engagement-panel-section-list-renderer[target-id*="transcript"][visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]';
 
-  const transcripts = new Map(); // id filmu -> [{ heading } | { time, text }]
+  const transcripts = new Map(); // id filmu -> transkrypcja, którą pokazała sama strona (np. w wybranym języku)
   let busy = false;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const currentVideoId = () =>
-    location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null;
+    location.pathname === "/watch"
+      ? new URLSearchParams(location.search).get("v")
+      : location.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/)?.[1] ?? null;
 
   async function waitFor(check, timeout) {
     const end = Date.now() + timeout;
@@ -60,6 +63,9 @@
     return JSON.stringify(data.content ?? null).match(/"watchEndpoint":\{"videoId":"([\w-]{11})"/)?.[1];
   }
 
+  // Gdyby YouTube przysłał tylko początek, użytkownik ma o tym wiedzieć.
+  const isIncomplete = (data) => JSON.stringify(data).includes('"continuationItem');
+
   const originalFetch = window.fetch;
   window.fetch = function (...args) {
     const result = originalFetch.apply(this, args);
@@ -71,8 +77,7 @@
           .then((response) => response.clone().json())
           .then((data) => {
             const parts = parse(data);
-            // Gdyby YouTube przysłał tylko początek, użytkownik ma o tym wiedzieć.
-            parts.incomplete = JSON.stringify(data).includes('"continuationItem');
+            parts.incomplete = isIncomplete(data);
             if (parts.some((part) => part.text)) transcripts.set(responseVideoId(data) ?? id, parts);
           })
           .catch(() => {});
@@ -81,68 +86,105 @@
     return result;
   };
 
-  async function getTranscript(id) {
-    if (transcripts.has(id)) return transcripts.get(id);
+  // --- Zapytania do YouTube ---
 
-    const pageReady = () =>
-      document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") === id &&
-      document.querySelector(OPEN_BUTTON);
-    const openButton = await waitFor(pageReady, 6000);
-    if (!openButton) throw new Error("Ten film nie ma transkrypcji");
+  async function ask(endpoint, body) {
+    const context = await waitFor(() => window.ytcfg?.get?.("INNERTUBE_CONTEXT"), 10000);
+    if (!context) throw new Error("Strona YouTube się nie wczytała");
+    const response = await originalFetch.call(window, `/youtubei/v1/${endpoint}?prettyPrint=false`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ context, ...body }),
+    });
+    if (!response.ok) throw Object.assign(new Error(`YouTube: błąd ${response.status}`), { status: response.status });
+    return response.json();
+  }
 
-    const wasOpen = Boolean(document.querySelector(OPEN_PANEL));
-    openButton.click();
-    const parts = await waitFor(() => transcripts.get(id), 20000);
-    if (!wasOpen) {
-      const panel = await waitFor(() => document.querySelector(OPEN_PANEL), 2000);
-      panel?.querySelector("#visibility-button button, ytd-engagement-panel-title-header-renderer #visibility-button button")?.click();
-    }
-    if (!parts) throw new Error("YouTube nie oddał transkrypcji, odśwież stronę");
+  // Pusta lista = film nie ma transkrypcji. Wyjątek = YouTube nie odpowiedział.
+  async function askTranscript(id) {
+    const params = btoa(`\xaa\x09\x0f\x0a\x0b${id}\x18\x01`);
+    const data = await ask("get_panel", { panelId: "PAmodern_transcript_view", params });
+    const parts = parse(data);
+    if (!parts.some((part) => part.text)) return [];
+    parts.incomplete = isIncomplete(data);
     return parts;
   }
 
-  // --- Plik .txt ---
+  async function openPanel(id) {
+    const openButton = document.querySelector(OPEN_BUTTON);
+    if (!openButton) return null;
+    const wasOpen = Boolean(document.querySelector(OPEN_PANEL));
+    openButton.click();
+    const parts = await waitFor(() => transcripts.get(id), 15000);
+    if (!wasOpen) {
+      const panel = await waitFor(() => document.querySelector(OPEN_PANEL), 2000);
+      panel?.querySelector("#visibility-button button")?.click();
+    }
+    return parts;
+  }
 
-  // Bez znaczników czasu: zwykłe akapity, dzielone na końcu zdania lub po ok. 900 znakach.
-  function toParagraphs(parts) {
-    const blocks = [];
-    let paragraph = "";
-    const flush = () => {
-      if (paragraph) blocks.push(paragraph);
-      paragraph = "";
-    };
-    for (const part of parts) {
-      if (part.heading) {
-        flush();
-        blocks.push(`## ${part.heading}`);
-      } else if (part.text) {
-        paragraph += (paragraph && " ") + part.text;
-        if (paragraph.length > 900 || (paragraph.length > 500 && /[.!?…]["”)]?$/.test(paragraph))) flush();
+  // --- Playlisty i kanały ---
+
+  function scanList(node, found = { videos: [], next: null }, inContinuation = false) {
+    if (Array.isArray(node)) {
+      for (const item of node) scanList(item, found, inContinuation);
+    } else if (node && typeof node === "object") {
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "lockupViewModel") {
+          if (value.contentType === "LOCKUP_CONTENT_TYPE_VIDEO")
+            found.videos.push({ id: value.contentId, title: clean(value.metadata?.lockupMetadataViewModel?.title) });
+        } else if (key === "playlistVideoRenderer") {
+          found.videos.push({ id: value.videoId, title: clean(value.title) });
+        } else if (key === "token" && inContinuation) {
+          found.next = value;
+        } else {
+          scanList(value, found, inContinuation || key.startsWith("continuationItem"));
+        }
       }
     }
-    flush();
-    return blocks.join("\n\n");
+    return found;
   }
 
-  const toTimedLines = (parts) =>
-    parts
-      .filter((part) => part.heading || part.text)
-      .map((part) => (part.heading ? `\n## ${part.heading}` : `[${part.time}] ${part.text}`))
-      .join("\n")
-      .trim();
-
-  function save(name, text) {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  async function readList(listId, firstPage) {
+    const first = firstPage ?? (await ask("browse", { browseId: `VL${listId}` }));
+    let page = scanList(first.contents);
+    const videos = [...page.videos];
+    while (page.next) {
+      const data = await ask("browse", { continuation: page.next });
+      page = scanList(data.onResponseReceivedActions);
+      if (!page.videos.length) break;
+      videos.push(...page.videos);
+    }
+    return videos;
   }
 
-  const fileName = (title) =>
-    (title.replace(/[\\/:*?"<>|\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120).replace(/[. ]+$/, "") ||
-      "transkrypcja") + ".txt";
+  // Karta jest otwarta na stronie playlisty albo kanału.
+  async function listVideos({ shorts }) {
+    const page = await waitFor(() => window.ytInitialData, 10000);
+    const listId = new URLSearchParams(location.search).get("list");
+    let kind, title, videos;
+    if (location.pathname === "/playlist" && listId) {
+      kind = "Playlista";
+      title = clean(page?.metadata?.playlistMetadataRenderer?.title) || document.title.replace(/ - YouTube$/, "");
+      videos = await readList(listId, page?.contents ? page : undefined);
+    } else {
+      const channel = page?.metadata?.channelMetadataRenderer;
+      if (!channel?.externalId) throw new Error("Pod tym linkiem nie ma playlisty ani kanału YouTube");
+      kind = "Kanał";
+      title = clean(channel.title);
+      videos = [];
+      // Osobne listy YouTube: zwykłe filmy, transmisje, Shorts.
+      for (const prefix of ["UULF", "UULV", ...(shorts ? ["UUSH"] : [])]) {
+        try {
+          videos.push(...(await readList(prefix + channel.externalId.slice(2))));
+        } catch (error) {
+          if (error.status !== 404 && error.status !== 400) throw error; // 404: kanał nie ma takich filmów
+        }
+      }
+    }
+    const unique = [...new Map(videos.map((video) => [video.id, video])).values()];
+    return { kind, title, videos: unique };
+  }
 
   // --- Przycisk ---
 
@@ -151,31 +193,47 @@
     if (button) button.textContent = text;
   }
 
+  async function videoTitle(id) {
+    if (location.pathname === "/watch") {
+      // Po przejściu na inny film stary tytuł znika dopiero po chwili.
+      await waitFor(() => document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") === id, 8000);
+      const heading = document.querySelector("ytd-watch-metadata h1")?.textContent.trim();
+      if (heading) return heading;
+    }
+    return document.title.replace(/^\(\d+\) /, "").replace(/ - YouTube$/, "");
+  }
+
   async function download(withTimes) {
     const id = currentVideoId();
-    if (!id || busy) return;
+    if (!id) return "Otwórz najpierw film";
+    if (busy) return "Już pobieram…";
     busy = true;
     setLabel("Pobieram…");
+    let status;
     try {
-      const parts = await getTranscript(id);
-      if (currentVideoId() !== id) return;
-      const text = (selector) => document.querySelector(selector)?.textContent.trim() ?? "";
-      const title = text("ytd-watch-metadata h1") || document.title.replace(/ - YouTube$/, "");
-      const header = [title, text("ytd-watch-metadata ytd-channel-name a"), `https://www.youtube.com/watch?v=${id}`]
-        .filter(Boolean)
-        .join("\n");
-      save(fileName(title), `${header}\n\n${withTimes ? toTimedLines(parts) : toParagraphs(parts)}\n`);
-      setLabel(parts.incomplete ? "Pobrano, ale tekst może być niepełny" : "Pobrano ✓");
+      const title = await videoTitle(id);
+      let failure;
+      let parts = transcripts.get(id);
+      if (!parts) parts = await askTranscript(id).catch((error) => void (failure = error));
+      if (!parts?.length) parts = await openPanel(id);
+      if (!parts?.length) throw failure ?? new Error("Ten film nie ma transkrypcji");
+      if (currentVideoId() !== id) throw new Error("Zmieniono film, kliknij ponownie");
+      const channel = document.querySelector("ytd-watch-metadata ytd-channel-name a")?.textContent.trim();
+      const link = `https://www.youtube.com/watch?v=${id}`;
+      text.save(title, text.file([title, channel, link], parts, withTimes));
+      status = parts.incomplete ? "Pobrano, ale tekst może być niepełny" : "Pobrano ✓";
     } catch (error) {
-      setLabel(error.message);
+      status = error.message;
     } finally {
       busy = false;
-      setTimeout(() => busy || setLabel(LABEL), 3500);
     }
+    setLabel(status);
+    setTimeout(() => busy || setLabel(LABEL), 3500);
+    return status;
   }
 
   function addButton() {
-    if (!currentVideoId() || document.getElementById(BUTTON_ID)) return;
+    if (location.pathname !== "/watch" || document.getElementById(BUTTON_ID)) return;
     const row =
       document.querySelector("ytd-watch-metadata #actions-inner ytd-menu-renderer") ??
       document.querySelector("ytd-watch-metadata #actions-inner");
@@ -193,7 +251,27 @@
     row.prepend(button);
   }
 
-  document.addEventListener("yt-txt-download", () => download(false));
+  // --- Polecenia z okien dodatku (przez bridge.js) ---
+
+  const commands = {
+    download: async ({ withTimes }) => ({ status: await download(withTimes) }),
+    list: listVideos,
+    transcript: async ({ videoId }) => {
+      const parts = await askTranscript(videoId);
+      return { parts, incomplete: Boolean(parts.incomplete) };
+    },
+  };
+  document.addEventListener("yt-txt-request", async (event) => {
+    const { id, command, ...options } = JSON.parse(event.detail);
+    let result;
+    try {
+      result = await commands[command](options);
+    } catch (error) {
+      result = { error: error.message };
+    }
+    document.dispatchEvent(new CustomEvent("yt-txt-reply", { detail: JSON.stringify({ id, result }) }));
+  });
+
   // YouTube przebudowuje stronę bez przeładowania, więc przycisk trzeba pilnować.
   setInterval(addButton, 1000);
 })();

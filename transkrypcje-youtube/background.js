@@ -1,13 +1,13 @@
-chrome.action.onClicked.addListener(async (tab) => {
-  try {
-    await chrome.tabs.sendMessage(tab.id, "download");
-    await chrome.action.setBadgeText({ tabId: tab.id, text: "" });
-  } catch {
-    // Karta spoza YouTube albo otwarta jeszcze przed instalacją dodatku.
-    await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
-    await chrome.action.setTitle({
-      tabId: tab.id,
-      title: "Otwórz film na YouTube. Jeśli już jest otwarty, odśwież stronę (F5).",
-    });
+// Strona vimeo.com nie może sama pobrać tych plików (CORS), dodatek może.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message.command !== "vimeo-fetch") return;
+  const { protocol, hostname } = new URL(message.url);
+  if (protocol !== "https:" || !["player.vimeo.com", "captions.vimeo.com"].includes(hostname)) {
+    reply({ error: "Niedozwolony adres" });
+    return;
   }
+  fetch(message.url)
+    .then(async (response) => reply(response.ok ? { text: await response.text() } : { error: `HTTP ${response.status}` }))
+    .catch((error) => reply({ error: String(error) }));
+  return true;
 });

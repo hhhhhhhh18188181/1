@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><title>Transkrypcje z playlisty lub kanału</title><link rel="stylesheet" href="style.css"><link rel="icon" href="icons/48.png"></head>
+<body class="bulk">
+  <h1>Transkrypcje z playlisty lub kanału</h1>
+  <form id="find">
+    <label class="field" for="link">Link do playlisty lub kanału YouTube</label>
+    <input type="text" id="link" required placeholder="https://www.youtube.com/@kanal">
+    <label class="check"><input type="checkbox" id="shorts"> dołącz Shorts (przy kanale)</label>
+    <button>Pokaż filmy</button>
+  </form>
+  <p id="status" role="status"></p>
+  <section id="result" hidden>
+    <progress id="progress" value="0" max="1"></progress>
+    <label class="check"><input type="checkbox" id="times"> ze znacznikami czasu</label>
+    <div class="row">
+      <button id="start">Pobierz</button>
+      <button id="stop" class="plain" disabled>Zatrzymaj</button>
+      <button id="toggle" class="plain">Odznacz wszystkie</button>
+    </div>
+    <ul id="list"></ul>
+  </section>
+  <script src="text.js"></script>
+  <script src="bulk.js"></script>
+</body>
+</html>
