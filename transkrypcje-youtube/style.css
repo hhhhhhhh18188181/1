@@ -7,7 +7,7 @@ body.bulk { max-width: 760px; margin: 0 auto; padding: 32px 20px; }
 h1 { font-size: 22px; margin: 0 0 16px; }
 label { display: block; }
 .field { font-weight: 600; margin: 0 0 6px; }
-input[type="text"] { width: 100%; height: 38px; padding: 0 10px; font: inherit; border: 1px solid GrayText; border-radius: 8px; background: Field; color: FieldText; }
+input[type="text"], select { width: 100%; height: 38px; padding: 0 10px; font: inherit; border: 1px solid GrayText; border-radius: 8px; background: Field; color: FieldText; }
 button { height: 38px; padding: 0 16px; font: inherit; font-weight: 600; border: 0; border-radius: 8px; cursor: pointer; background: #c00; color: #fff; }
 button.plain { background: transparent; color: inherit; border: 1px solid GrayText; }
 button:disabled { opacity: .45; cursor: default; }

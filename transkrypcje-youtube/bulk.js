@@ -46,16 +46,15 @@ async function closeWorker() {
   if (id !== null) await chrome.tabs.remove(id).catch(() => {});
 }
 
-async function askTab(message) {
+async function askTab(command, options) {
   if (workerTab === null) await openWorker(source.url);
   let answer;
   try {
-    answer = await chrome.tabs.sendMessage(workerTab, message);
+    answer = await runInTab(workerTab, command, options);
   } catch {
     workerTab = null; // karta zamknięta lub przekierowana, następna próba otworzy nową
     throw new Error("Karta YouTube nie odpowiada");
   }
-  if (!answer) throw new Error("Karta YouTube nie odpowiada");
   if (answer.error) throw new Error(answer.error);
   return answer;
 }
@@ -73,7 +72,7 @@ $("find").addEventListener("submit", async (event) => {
   try {
     source = { url };
     await openWorker(url);
-    const found = await askTab({ command: "list", shorts: $("shorts").checked });
+    const found = await askTab("list", { shorts: $("shorts").checked });
     source = { url, kind: found.kind, title: found.title };
     showList(found.videos);
   } catch (error) {
@@ -135,7 +134,7 @@ function mark(item, text, bad = false) {
 async function fetchTranscript(item) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await askTab({ command: "transcript", videoId: item.id });
+      return await askTab("transcript", { videoId: item.id });
     } catch (error) {
       if (attempt >= RETRY.length || stopping) throw error;
       mark(item, "ponawiam…");
@@ -185,11 +184,11 @@ $("start").addEventListener("click", async () => {
     say(`Pobieram ${++position} z ${queue.length}…`);
     mark(item, "pobieram…");
     try {
-      const { parts, incomplete } = await fetchTranscript(item);
+      const { parts, incomplete, languageMissing } = await fetchTranscript(item);
       inRow = 0;
       if (parts.length) {
         await saveFile(item, parts);
-        mark(item, incomplete ? "może być niepełna" : "✓", incomplete);
+        mark(item, incomplete ? "może być niepełna" : languageMissing ? "✓ inny język" : "✓", incomplete);
         saved++;
       } else {
         mark(item, "brak transkrypcji");

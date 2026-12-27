@@ -1,13 +1,26 @@
 {
   "manifest_version": 3,
   "name": "Pobierz transkrypcję (YouTube i Vimeo)",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Jednym kliknięciem pobiera transkrypcję filmu do .txt. Także całe playlisty i kanały YouTube.",
   "minimum_chrome_version": "111",
-  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
-  "action": { "default_title": "Pobierz transkrypcję", "default_popup": "popup.html" },
-  "background": { "service_worker": "background.js" },
-  "permissions": ["downloads"],
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "Pobierz transkrypcję",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "downloads",
+    "scripting",
+    "storage"
+  ],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://vimeo.com/*",
@@ -16,19 +29,13 @@
   ],
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*"],
-      "js": ["text.js", "page.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": ["https://www.youtube.com/*"],
-      "js": ["bridge.js"],
-      "run_at": "document_start"
-    },
-    {
-      "matches": ["https://vimeo.com/*"],
-      "js": ["text.js", "vimeo.js"]
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://vimeo.com/*"
+      ],
+      "js": [
+        "button.js"
+      ]
     }
   ]
 }

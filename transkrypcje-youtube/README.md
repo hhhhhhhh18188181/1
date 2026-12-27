@@ -17,8 +17,9 @@ Aktualizacja: podmień pliki w tym samym folderze, kliknij strzałkę odświeża
 - YouTube: przycisk **Pobierz transkrypcję** pod filmem. Vimeo: ten sam przycisk w prawym dolnym rogu strony.
 - Shift + kliknięcie: tekst ze znacznikami czasu.
 - Shorts: kliknij ikonę dodatku na pasku Chrome i **Pobierz transkrypcję tego filmu**.
-- Język na YouTube: wybierz go w ustawieniach panelu „Transkrypcja" i kliknij przycisk ponownie.
-- Język na Vimeo: polski, a gdy go nie ma, angielski, potem domyślny (przy Chrome po polsku).
+- Język: wybierasz go po kliknięciu ikony dodatku. Wybór dotyczy też przycisku na stronie i całych playlist.
+  „Automatycznie" oznacza na YouTube język podany przez YouTube, a na Vimeo język przeglądarki, potem angielski.
+  Gdy film nie ma wybranego języka, dodatek pobiera dostępny i pisze o tym na przycisku.
 
 ## Playlista lub cały kanał YouTube
 
@@ -27,6 +28,10 @@ Aktualizacja: podmień pliki w tym samym folderze, kliknij strzałkę odświeża
 3. Pliki trafią do `Pobrane/Transkrypcje/<nazwa playlisty lub kanału>`.
 
 Nie zamykaj karty z listą ani karty YouTube, którą dodatek otworzy w tle. Gdy YouTube przestanie odpowiadać, dodatek przerwie, a **Pobierz** dokończy resztę.
+
+## Pamięć
+
+Na stronie jest na stałe tylko mały przycisk. Kod pobierający wczytuje się dopiero po kliknięciu i nic nie działa w tle.
 
 ## Ograniczenia
 
