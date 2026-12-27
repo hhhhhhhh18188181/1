@@ -5,8 +5,12 @@
 <link rel="stylesheet" href="style.css">
 <body class="popup">
 <header><h1>Pobieracz wideo</h1><button id="clear" hidden>Wyczyść</button></header>
-<label class="audio"><input type="checkbox" id="audio"> Wykrywaj też audio</label>
-<p id="audioHint" class="dim" hidden>Audio będzie wykrywane od teraz. Odtwórz dźwięk jeszcze raz (w razie potrzeby odśwież stronę) i otwórz to okno ponownie.</p>
+<label class="check"><input type="checkbox" id="enabled"> <b>Szukaj filmów na stronach</b></label>
+<label class="check" id="audioRow" hidden><input type="checkbox" id="audio"> Wykrywaj też audio</label>
+<div id="hint" hidden>
+<p class="dim">Szukam od teraz. Odśwież stronę, włącz odtwarzanie i otwórz to okno ponownie.</p>
+<button id="reload">Odśwież stronę</button>
+</div>
 <div id="list"></div>
 <p id="empty" hidden></p>
 <script type="module" src="popup.js"></script>

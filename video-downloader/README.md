@@ -11,11 +11,12 @@ Rozszerzenie do Chrome (i Edge, Brave, Opery), które wykrywa wideo na stronach 
 
 ## Używanie
 
-1. Otwórz stronę z wideo i włącz odtwarzanie. Na ikonie pojawi się liczba wykrytych materiałów.
-2. Kliknij ikonę, wybierz jakość i **Pobierz**. Plik zapisze się pod tytułem filmu widocznym na liście. Tytuł możesz przed pobraniem zmienić.
-3. Strumienie HLS i DASH pobierają się w osobnej karcie. Nie zamykaj jej do końca.
+1. Na stronie z wideo kliknij ikonę i zaznacz **Szukaj filmów na stronach**, a potem **Odśwież stronę**. Na ikonie pojawi się „wł.”.
+2. Włącz odtwarzanie. Na ikonie pojawi się liczba wykrytych materiałów.
+3. Kliknij ikonę, wybierz jakość i **Pobierz**. Plik zapisze się pod tytułem filmu widocznym na liście. Tytuł możesz przed pobraniem zmienić.
+4. Strumienie HLS i DASH pobierają się w osobnej karcie. Nie zamykaj jej do końca.
 
-Strony otwarte przed instalacją trzeba odświeżyć.
+Szukanie jest domyślnie wyłączone i wtedy rozszerzenie nie działa w tle. Gdy skończysz, odznacz je. Wyłącza się też samo po zamknięciu przeglądarki. Wyłączenie czyści listę znalezionych filmów, ale rozpoczęte pobierania trwają dalej.
 
 Przy strumieniach HLS i DASH potrzeba chwilowo około trzy razy tyle wolnego miejsca, ile zajmuje film. Pliki robocze znikają po zapisaniu.
 

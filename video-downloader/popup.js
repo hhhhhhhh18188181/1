@@ -4,6 +4,7 @@ import { parseVimeo } from './lib/vimeo.js';
 import { formatBytes, formatDuration, openDownloader, refererRule, sanitizeName } from './lib/util.js';
 import { cleanTitle, findTitle } from './lib/title.js';
 
+const OFF_TEXT = 'Szukanie jest wyłączone. Włącz je, gdy chcesz coś pobrać.';
 const RULE_BASE = 2_000_000_000;
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -15,11 +16,28 @@ const el = (tag, props = {}, ...kids) => {
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const key = `tab:${tab.id}`;
 
+const { enabled } = await chrome.storage.session.get('enabled');
+$('enabled').checked = !!enabled;
+$('audioRow').hidden = !enabled;
+$('enabled').onchange = async () => {
+  const on = $('enabled').checked;
+  await chrome.runtime.sendMessage({ type: 'enabled', enabled: on });
+  // Po wyłączeniu lista zostaje do zamknięcia okienka, żeby dało się jeszcze coś z niej pobrać.
+  $('audioRow').hidden = !on;
+  $('hint').hidden = !on;
+  $('empty').hidden = on || !!$('list').children.length;
+  $('empty').textContent = OFF_TEXT;
+};
+
 $('audio').checked = !!(await chrome.storage.local.get('audio')).audio;
 $('audio').onchange = async () => {
   await chrome.runtime.sendMessage({ type: 'audio', enabled: $('audio').checked });
-  if ($('audio').checked) $('audioHint').hidden = false;
+  if ($('audio').checked) $('hint').hidden = false;
   else location.reload();
+};
+$('reload').onclick = async () => {
+  await chrome.tabs.reload(tab.id);
+  window.close();
 };
 
 $('clear').onclick = async () => {
@@ -151,6 +169,7 @@ function render(results) {
   $('empty').hidden = !!results.length;
   $('empty').textContent = /(^|\.)youtube\.com$/.test(tab.url ? new URL(tab.url).hostname : '')
     ? 'YouTube nie jest obsługiwany.'
+    : !$('enabled').checked ? OFF_TEXT
     : 'Nie wykryto jeszcze wideo. Włącz odtwarzanie na stronie i otwórz to okno ponownie. Jeśli to nie pomoże, odśwież stronę.';
 }
 

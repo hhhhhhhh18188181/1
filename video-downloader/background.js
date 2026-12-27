@@ -16,23 +16,45 @@ function update(tabId, change) {
     if (!next) return;
     if (next.length) await chrome.storage.session.set({ [key]: next });
     else await chrome.storage.session.remove(key);
-    await chrome.action.setBadgeText({ tabId, text: next.length ? String(next.length) : '' });
+    await chrome.action.setBadgeText({ tabId, text: next.length ? String(next.length) : null }); // null: zostaje ogólne „wł.”
   }).catch(() => {}); // karta mogła zostać w międzyczasie zamknięta
 }
 
+// Szukanie włącza użytkownik i działa ono najdłużej do zamknięcia przeglądarki (storage.session).
 // Przy wyłączonym audio dźwięki są od razu odrzucane i nic po nich nie zostaje w pamięci.
+let enabled = false;
 let audioEnabled = false;
-const settingsReady = chrome.storage.local.get('audio').then(({ audio }) => { audioEnabled = !!audio; });
+const settingsReady = Promise.all([
+  chrome.storage.session.get('enabled'), chrome.storage.local.get('audio'),
+]).then(([session, local]) => {
+  enabled = !!session.enabled;
+  audioEnabled = !!local.audio;
+  if (!enabled) stopListening();
+});
 
-async function setAudio(enabled) {
-  await settingsReady;
-  audioEnabled = enabled;
-  await chrome.storage.local.set({ audio: enabled });
-  if (enabled) return;
+async function filterStored(keep) {
   for (const key of Object.keys(await chrome.storage.session.get(null))) {
-    if (key.startsWith('tab:')) update(Number(key.slice(4)), (items) => items.filter((i) => !i.audio));
+    if (key.startsWith('tab:')) update(Number(key.slice(4)), (items) => items.filter(keep));
   }
   await queue;
+}
+
+async function setEnabled(value) {
+  await settingsReady;
+  enabled = value;
+  await chrome.storage.session.set({ enabled });
+  await chrome.action.setBadgeText({ text: enabled ? 'wł.' : '' });
+  if (enabled) return listen();
+  stopListening();
+  sent.clear();
+  await filterStored(() => false);
+}
+
+async function setAudio(value) {
+  await settingsReady;
+  audioEnabled = value;
+  await chrome.storage.local.set({ audio: value });
+  if (!value) await filterStored((i) => !i.audio);
 }
 
 // Gdy lista jest pełna, najpierw wypada audio, żeby odgłosy z gry nie wypchnęły filmów.
@@ -45,16 +67,14 @@ function addItem(items, item) {
 chrome.action.setBadgeBackgroundColor({ color: '#1f6feb' });
 
 const sent = new Map();
-chrome.webRequest.onSendHeaders.addListener((d) => {
+function onSendHeaders(d) {
   if (d.tabId < 0) return;
   const header = (n) => d.requestHeaders.find((h) => h.name.toLowerCase() === n)?.value;
   sent.set(d.requestId, { referer: header('referer'), origin: header('origin') });
   if (sent.size > 2000) sent.delete(sent.keys().next().value);
-}, FILTER, ['requestHeaders', 'extraHeaders']);
+}
 
 const forget = (d) => { sent.delete(d.requestId); };
-chrome.webRequest.onCompleted.addListener(forget, FILTER);
-chrome.webRequest.onErrorOccurred.addListener(forget, FILTER);
 
 // Facebook wysyła obraz i dźwięk jako osobne pliki, pobierane kawałkami przez
 // parametry bytestart i byteend. Opis pliku jest w parametrze efg.
@@ -135,14 +155,17 @@ function rememberTitle(tabId, url) {
   }, 1500);
 }
 
-chrome.webRequest.onHeadersReceived.addListener((d) => {
+function onHeadersReceived(d) {
   if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
   if (d.initiator === location.origin) return;
   const request = { frameId: d.frameId, documents: [d.documentId, d.parentDocumentId], ...sent.get(d.requestId) };
   const facebook = facebookTrack(d.url);
   if (facebook) {
-    update(d.tabId, (items) => addFacebookTrack(items, facebook, request));
-    rememberTitle(d.tabId, facebook.track.url);
+    settingsReady.then(() => {
+      if (!enabled) return;
+      update(d.tabId, (items) => addFacebookTrack(items, facebook, request));
+      rememberTitle(d.tabId, facebook.track.url);
+    });
     return;
   }
   const header = (n) => d.responseHeaders.find((h) => h.name.toLowerCase() === n)?.value || '';
@@ -151,20 +174,40 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   const match = classify(d.url, contentType, d.type, size);
   if (!match) return;
   const item = { ...match, url: d.url, size, ...request };
-  if (item.audio) settingsReady.then(() => audioEnabled && remember(d.tabId, item));
-  else remember(d.tabId, item);
-}, FILTER, ['responseHeaders']);
+  settingsReady.then(() => {
+    if (enabled && (audioEnabled || !item.audio)) remember(d.tabId, item);
+  });
+}
 
 function remember(tabId, item) {
   update(tabId, (items) => (items.some((i) => i.url === item.url) ? null : addItem(items, item)));
   rememberTitle(tabId, item.url);
 }
 
-chrome.webNavigation.onCommitted.addListener((d) => {
+function onCommitted(d) {
   // Nowa strona mogła już zacząć pobierać wideo, zanim dotarło to zdarzenie.
   if (d.frameId === 0) update(d.tabId, (items) => items.filter((i) => i.documents.includes(d.documentId)));
-});
-chrome.tabs.onRemoved.addListener((tabId) => update(tabId, () => []));
+}
+const onRemoved = (tabId) => update(tabId, () => []);
+
+// Nasłuch trzeba założyć od razu przy starcie, bo inaczej zdarzenie, które obudziło
+// rozszerzenie, by przepadło. Gdy szukanie jest wyłączone, settingsReady go zaraz zdejmuje,
+// a wtedy ruch na stronach w ogóle nie budzi rozszerzenia.
+const LISTENERS = [
+  [chrome.webRequest.onSendHeaders, onSendHeaders, FILTER, ['requestHeaders', 'extraHeaders']],
+  [chrome.webRequest.onHeadersReceived, onHeadersReceived, FILTER, ['responseHeaders']],
+  [chrome.webRequest.onCompleted, forget, FILTER],
+  [chrome.webRequest.onErrorOccurred, forget, FILTER],
+  [chrome.webNavigation.onCommitted, onCommitted],
+  [chrome.tabs.onRemoved, onRemoved],
+];
+function listen() {
+  for (const [event, handler, ...options] of LISTENERS) event.addListener(handler, ...options);
+}
+function stopListening() {
+  for (const [event, handler] of LISTENERS) event.removeListener(handler);
+}
+listen();
 
 // Zwykłe pliki pobiera sama przeglądarka. Gdy serwer odmówi (bo np. wymaga
 // nagłówka Referer), przejmuje to strona pobierania rozszerzenia.
@@ -172,6 +215,10 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message.type === 'clear') {
     update(message.tabId, () => []);
     queue.then(() => reply(true));
+    return true;
+  }
+  if (message.type === 'enabled') {
+    setEnabled(message.enabled).then(() => reply(true));
     return true;
   }
   if (message.type === 'audio') {
